@@ -345,7 +345,7 @@ The full table and disclosures are in `docs/measurement/m2-engines.md`. In short
 - **Verified (here):** equivalence of all pool engines with the reference (oracle, traces, golden hash),
   container model tests, the 7-mutant check (IMPLEMENTATION_STATUS §3), zero allocations per op, and the run above.
 - **Uncertain:** whether the ms-scale maxima are OS preemption, and anything on other CPUs or compilers.
-- **Unimplemented:** journal and replay (M3) and everything after it. `pool_hashed` passes the gates and has
+- **Unimplemented when this was written:** journal and replay (now lesson 3) and everything after it. `pool_hashed` passes the gates and has
   been benchmarked (§2.9).
 
 ### 2.9 Follow-up: two performance changes and how they were justified
@@ -412,3 +412,219 @@ Recomputing the prose from the raw JSON found claims that were too strong. The r
 - §2.9 said `pool_hashed` is 170× faster than sparse (two separate runs) and slower than dense (unresolved), and gave
   one table size for all workloads.
 - §2.10 said every median improved. On W2 `exchange-seq` the "after" median is lower; only the paired ratio is above 1.
+
+---
+
+## Lesson 3 (M3): keeping a promise through a crash
+
+### 3.1 Market concepts
+
+**An acknowledgment is a promise.** When a venue tells you "filled, 3 @ 101", you act on it: you hedge, quote
+elsewhere, report a position. If the venue then crashes and forgets the trade, you are hedged against something that
+never happened. A lost *order* is an inconvenience. A lost *acknowledged trade* leaves two parties disagreeing about
+who owes what. So the rule is not "never lose anything". It is **never lose anything you told someone about**.
+
+**The gap between doing and telling.** The venue may have executed your order and crashed before answering. You cannot
+tell that from an order that never arrived. You need a safe way to ask again: send the same command with the same
+client command id. If it was recorded, you get `DuplicateAck`. If it was lost, it executes now, once.
+
+**Sequence numbers.** Every event has a number, contiguous from 1. A listener that has seen event 41 and receives 43
+knows exactly what is missing. AGORA checks this in its own journal. Public feed protocols rely on the same idea, which
+you will meet in M4.
+
+**The audit question.** "Why did my order not fill at 10:02?" must be answerable later, exactly. A record of every
+command *and* every resulting event can answer it. A record of final positions cannot.
+
+### 3.2 Computer-science concepts
+
+**State machine replication in one process.** The exchange is deterministic (lesson 1), so its state is a pure function
+of its commands. Store the commands and you can rebuild everything: book, queue positions, idempotency table, next ids.
+We also store the events, which gives a second property: replay can *check* itself. If a changed engine produces a
+different event, `replay_verify` names the first one that differs. With commands only, it would rebuild a different
+history and nothing would notice.
+
+**"Written" has three meanings.** Bytes can be (1) in our own buffer, (2) in the operating system's cache, or (3) on the
+device. A process crash loses (1). A power failure loses (1) and (2). Only a sync (`fdatasync`, `FlushFileBuffers`)
+moves data to (3), and even then we rely on the device being honest. The three durability modes correspond to what has
+been reached when the events are released: nothing, (2), or (3).
+
+**Output commit.** The order is: execute in memory, encode, write, sync, *then* release the events. Executing before
+logging is safe, because in-memory state that nobody has seen can simply be thrown away. Releasing before the sync is
+the bug.
+
+**Group commit.** A commit of 256 commands took 258 µs on the benchmark machine, a commit of one took 143 µs. So
+commands share a sync: throughput rises, and the first command of a batch waits longer for its answer (§3.6).
+
+**Torn writes and checksums.** A crash can leave half a record. Each record has a CRC-32C over its body and a separate
+one over its header. The separate one matters because the header holds the *length*. If a damaged length were believed,
+corruption could look like "the record runs past the end of the file", which is the shape of a harmless crash. A CRC
+detects accidents, not attackers: anyone can compute a valid CRC for a forged record.
+
+**Crash or corruption?** Both leave a bad record, but the right reactions are opposite. After a crash, cut the
+unfinished tail and continue. After corruption, stop, because acknowledged data may be gone. The file has to contain
+evidence to tell them apart. Once a sync succeeds, the next batch begins with a `DURABLE_MARK` that says "everything
+before me was synced". Damage before a mark cannot be an unfinished write, so it is refused with no override.
+
+**The limit of that evidence.** A mark cannot cover its own batch: writing "this batch is synced" needs another sync. So
+the *last* batch is never proven by the file alone. §3.4 shows a lost acknowledged command that the file cannot reveal.
+Only a caller who knows the last acknowledged command can, through `require_ingress`.
+
+**A failed sync is final.** On some systems the cache drops or forgets data after a failed sync, and the next sync then
+reports success without it. So the writer never retries; it stops for good. Recovery rewrites the bytes it keeps before
+trusting them (`Directory::rewrite`).
+
+**Publishing a file.** A new chunk is written under a temporary name, synced, then renamed. A file with its final name
+is therefore always complete, and half-made files can be deleted without thinking.
+
+**Snapshots save time, not truth.** A snapshot is the state after command S, so recovery only replays what follows. The
+commands before S are then not checked against the engine, which is why using one is opt-in. An unusable snapshot falls
+back to an older one, then to a full replay.
+
+**Testing what you cannot cause.** You cannot cut the power thousands of times, so `SimDirectory` simulates it. After a
+simulated power loss, synced bytes stay and any subset of unsynced 512-byte sectors may survive. The test then crashes
+at *every* file operation in turn. A simulation is only as good as its model, so a second test kills real processes.
+
+### 3.3 What exists now (reading order, about 60 minutes)
+
+1. `docs/domain/command-event-contract.md` §9: the promise, in one table.
+2. `replay/include/agora/replay/frame.hpp`: the 24-byte record header. Why two checksums?
+3. `replay/include/agora/replay/journal_format.hpp`, then `JournalEncoder::append` and `ChunkReader::next` in
+   `replay/src/journal_format.cpp`. Find where `proven_end_` moves.
+4. `replay/include/agora/replay/directory.hpp`: the complete list of file operations, each with its failure rule.
+5. `replay/src/journal.cpp`, writer half: `append` (when is the mark written?), `flush`, `finish_chunk`, `guarded`.
+6. `replay/include/agora/replay/journaled_exchange.hpp`: `submit`, `commit`, `release`. Check that nothing reaches
+   `released` before `commit` succeeds.
+7. `replay/src/journal.cpp`, recovery half: `inspect` (read-only, all decisions), `scan_later`, `recover` (repairs).
+8. `replay/include/agora/replay/replayer.hpp`: `replay_verify`. It is short; read every line.
+9. `tests/support/sim_directory.hpp`, then `tests/replay/test_recovery.cpp`, starting with "crash at every file
+   operation".
+10. `docs/adr/0010-journal-and-recovery.md` and `docs/measurement/m3-durability.md`.
+
+### 3.4 A real trace
+
+Build the project, then give the tool a directory that does not exist yet:
+
+```sh
+build/release/tools/agora_journal_trace trace-out
+```
+
+Four commands in batch-fsync mode, with a batch of **two**:
+
+```
+>>> command 1: src1 SELL 5 @ 101
+    released now: 0 event(s)
+>>> command 2: src2 BUY 3 @ 101
+    released now: 5 event(s)
+    ACCEPT o1 SELL 5@101
+    REST o1 SELL 5@101
+    ACCEPT o2 BUY 3@101
+    TRADE x1 taker=o2 maker=o1 BUY 3@101 taker_left=0 maker_left=2
+    FILL o2
+```
+
+Command 1 was executed at once, but its sender hears nothing until the batch is synced. Commands 3 and 4 form the second
+batch. The process then "dies" without closing the journal. This is the file:
+
+```
+  offset  bytes  record
+       0     64  file header
+      64     83  #1 CONFIG
+     147     86  #2 INSTRUMENT
+     233    327  #3 TXN            command 1, 2 events
+     560    440  #4 TXN            command 2, 3 events
+    1000     48  #5 DURABLE_MARK   "bytes before 1000 were synced"
+    1048    327  #6 TXN            command 3, 2 events
+    1375    327  #7 TXN            command 4, 2 events
+```
+
+(The notes on the right are added here.) Check a size: 24 header + 24 prefix + 53 command + 2 × 113 events = 327.
+
+After a restart, the client retries command 4 and gets `DUPACK ingress=4`: recorded, not executed twice. Then the tool
+damages copies of this file:
+
+| Damage | Verdict | Why |
+|---|---|---|
+| a) last 10 bytes missing | recovered up to command 3 | shaped like an interrupted write, after the last mark |
+| b) same, caller says command 4 was acknowledged | refused, `MissingCommitted` | the caller knows more than the file |
+| c) a bit flipped in command 4 | refused, `UnprovenDamage` | full length but wrong: a crash may or may not explain it |
+| d) a bit flipped in command 1 | refused, `Corrupt` | before the mark, so it was certainly synced |
+
+**Look hard at a).** Command 4 *was* acknowledged in step 1, and recovery dropped it and reported success. That is not a
+bug in the rule: the file is identical to one left by a crash before the sync. It is the limit from §3.2, and the reason
+`require_ingress` exists.
+
+### 3.5 Design rationale
+
+- **Why store events and not only commands?** They cost about three times the bytes, and they turn replay from
+  "rebuild and hope" into "rebuild and prove".
+- **Why no default durability mode?** Either default would mislead someone: a fast one loses data, a safe one hides its
+  cost. The caller must choose.
+- **Why refuse instead of repairing?** A wrong repair silently loses a trade. A wrong refusal costs an operator some
+  time. We choose the error that someone notices.
+- **Why save the cut tail to a `.bad` file?** Cutting is a judgment, so the evidence is kept.
+- **Why a chunk chain?** Each chunk records the checksum of the previous chunk's CLOSE, so a missing, swapped or foreign
+  file is noticed even when every file is valid on its own.
+- **Why put files behind an interface?** It has ten operations: eight on the directory, two on an open file. That is
+  small enough to simulate, and to fail at every single one.
+
+### 3.6 Results (verified: raw data in `experiments/runs/20261215-linux-journal/`)
+
+Rented virtual machine, w1-10k, `pool_dense`, medians of 5. The storage is virtual and unidentified, so these sync costs
+do not transfer to other machines.
+
+| Setup | Commands/s | Share of in-memory speed |
+|---|---:|---:|
+| Memory only | 4.49 M | 100% |
+| Buffered, batch 256 | 0.72 M | 16% |
+| BatchFsync, batch 256 | 0.42 M | 9% |
+| BatchFsync, batch 1 | 0.0065 M | 0.15% |
+
+- **The surprise is the second row.** Without any sync, writing the journal already costs five sixths of the speed. The
+  sync was the obvious suspect, and it is not the largest cost at a batch of 256. Why encoding is this slow has not been
+  measured.
+- Two earlier mutation runs each let one injected bug through: a missing check for command-number gaps, and a CLOSE
+  written before its data was synced. The tests were weak, not the code. Both gaps are closed, and 40 of 40 are caught.
+
+### 3.7 Independent exercises (do these without AI assistance)
+
+1. **Predict recovery.** Using only the file map in §3.4, write down the verdict and the last recovered command for:
+   cut at 1375, 1200, 1040, 900, 100; flip a bit at 1010, 1050, 570. Then check each one, with a new directory name each
+   time: `build/release/tools/agora_journal_trace out1 cut 1375`, then `... out2 flip 1010`. In which of them is an acknowledged
+   command lost *without* a refusal?
+2. **Find the cost of a sync.** Let one command cost `a + s/B` seconds at batch size B. Use the Buffered and BatchFsync
+   rows of `m3-durability.md` to estimate `s` at B = 1, 16, 256 and 4096. Compare with the measured commit p50. Is `s`
+   constant? Explain what you see.
+3. **Mutation.** In `JournalWriter::flush`, delete `if (!file_->sync()) return false;`. Predict, before running: does
+   `agora_replay_tests` notice? Does `agora_kill_tests`? Explain the difference, verify, then revert.
+4. **Build the missing measurement.** The benchmark does not measure how long a command waits for its acknowledgment.
+   Write down what you would measure, including how commands arrive. Then implement it and report the wait for batches
+   of 1, 16, 256 and 4096.
+5. **Extend the proof.** Design a change that closes the gap in §3.4 a) without the caller's help. State what it costs
+   per batch, and which crash would still leave an unproven batch.
+
+### 3.8 Oral defense questions
+
+1. State the durability promise in one sentence. What may still be lost, and why is that acceptable?
+2. Why is it safe to execute a command before logging it? What exactly must not happen before the sync?
+3. What does each durability mode survive, and which layer holds the data in each case?
+4. Why does the record header have its own checksum? Describe the failure that a single checksum would allow.
+5. Why can a `DURABLE_MARK` not cover its own batch? What follows for the last batch in a file?
+6. A client can choose the numbers in its commands. How could it try to forge a `DURABLE_MARK`, and what stops it?
+7. Why is a failed sync never retried? What does recovery do differently because of this?
+8. What does replay verification detect that a CRC cannot, and the reverse?
+9. Why are snapshots opt-in? What would be lost if they were the default?
+10. The simulator passes thousands of crash cases. Name two things it cannot tell you. What does the kill test add, and
+    what does it still not cover?
+11. A crash happens after the sync but before the events are released. What does the client see, and what happens on
+    retry?
+12. Someone says "just make fsync the default and the system is safe". What is missing from that claim?
+
+### 3.9 Status labels
+
+- **Verified (here):** checked replay on four engines; recovery after simulated process crash, power loss and I/O error
+  at each file operation; 22,154 damaged bytes with none accepted; 40 real process kills on Linux with no acknowledged
+  command lost; 40 of 40 injected bugs caught; the trace above and the answers to exercise 1.
+- **Uncertain:** behavior after a *real* power cut, which was never tested; whether the benchmark machine's storage
+  honors a flush; why encoding is slow.
+- **Unimplemented:** deleting old chunks, streaming large chunks instead of loading them whole, protection against
+  deliberately forged files, and the other limits in IMPLEMENTATION_STATUS A12. Market data (M4) and everything after it.

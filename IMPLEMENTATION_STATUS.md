@@ -12,7 +12,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); macOS passes in CI (A3). Linux and sanitizer builds pass in CI (A2). |
 | M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
 | M2 | Pool, dense/sparse optimized books, benchmark framework | ✅ | Equivalence vs reference on all seeds + traces (3 pool engines), 0 allocs/op proved by counter, 7/7 mutants detected, W0–W4 × 5 interleaved replicates all valid; W2 sparse negative result published. Limits: noisy shared machine (§4). |
-| M3 | Codec, journal, snapshot, replay | 🟡 | Code and tests done: checked replay on 4 engines, crash at every simulated file operation, real process kills, corruption matrix, snapshot + tail (§3, M3 evidence). **Open:** OWNER_GUIDE lesson 3; real power loss not tested; limits in A12. |
+| M3 | Codec, journal, snapshot, replay | ✅ | Checked replay on 4 engines, crash at every simulated file operation, real process kills, corruption matrix, snapshot + tail (§3, M3 evidence); lesson 3 ✅. **Not claimed:** real power loss (simulated only); known limits in A12. |
 | M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ⬜ | — |
 | M5 | OMS, risk, ledger, local gateway | ⬜ | — |
 | M6 | Scheduler, agents, shadow fill models, educational strategies | ⬜ | — |
@@ -21,7 +21,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M9 | Performance and scaling research | ⬜ | — |
 | M10 | OSS release and owner defense | ⬜ | License chosen: Apache-2.0 (A4 resolved). |
 
-M3 lacks only what its row lists; nothing in M4–M10 exists yet. Empty directories `feed/ execution/ research/ python/ studio/`
+Nothing in M4–M10 exists yet. Empty directories `feed/ execution/ research/ python/ studio/`
 are placeholders from the PRD layout and contain no code.
 
 ## 2. Staged plan M0–M10 (requirements → acceptance tests → evidence)
@@ -228,8 +228,8 @@ x86-64); see A3.
 
 Done: `pool_hashed` measured; idempotency overhead measured, then reduced by opt-in Sequenced mode (ADR-0009);
 event emission made in-place (perf step 2); order id map made compact (16-byte slots). Filling it at most 1/4
-was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). All engines re-measured on Linux. M3 code
-and tests done. Next: OWNER_GUIDE lesson 3 closes M3; then journaling speed, or M4 (synthetic feed, ITCH subset).
+was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). All engines re-measured on Linux. M3
+done, with the limits in A12. Next: journaling speed, or M4 (synthetic feed, ITCH subset).
 
 ## Corrections (2026-12-15)
 No results table changed. §4 said the venue layer is the dominant cost, gave 2.0–3.7 M ops/s for all pool books
