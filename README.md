@@ -1,0 +1,54 @@
+# AGORA — Computational Markets Research Laboratory
+
+An open, reproducible laboratory for studying market mechanisms, matching-engine data structures and
+performance measurement. **Simulation only**: no real orders, no exchange connectivity, no investment advice,
+no claim of profitability.
+
+> Ambition is unlimited. Claims are bounded by evidence.
+
+**Current state (2026-12-15): M0 partial, M1 complete.** A reference exchange (price-time priority; GTC, IOC,
+FOK, bounded market; cancel; replace; sessions; idempotent retries; explicit capacity limits) with handwritten
+trace tests, seeded property tests, an independent event auditor and a disclosed W0 control benchmark.
+Everything else in the PRD is **not implemented yet** — see [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
+## Build and test
+
+Requires CMake ≥ 3.23, Ninja and a C++20 GCC or Clang. No other dependencies.
+
+```sh
+cmake --preset debug   && cmake --build --preset debug   && ctest --preset debug
+cmake --preset release && cmake --build --preset release && ctest --preset release
+cmake --preset asan    && cmake --build --preset asan    && ctest --preset asan     # Linux/macOS only
+```
+
+Verified so far only on Windows 11 x86-64 with MinGW-w64 GCC 16.2 (Debug and Release). macOS/Linux and
+sanitizer builds are pending.
+
+## Try it
+
+```sh
+build/release/tools/agora_trace sweep      # a marketable order sweeping three levels, event by event
+build/release/tools/agora_trace replace    # replace loses priority; idempotent retry
+build/release/tools/agora_trace session    # session close expires resting orders
+python scripts/bench_w0.py --replicates 5  # W0 control benchmark -> experiments/runs/<id>/
+AGORA_PROP_SEEDS=500 build/release/tests/agora_property_tests   # longer property run
+```
+
+## Map
+
+| Path | What |
+|---|---|
+| `core/` | units, checked arithmetic, commands, events, emitter, snapshot, canonical hash, PRNG, event auditor |
+| `venue/` | `Exchange<Book>` venue state machine and the `OrderBook` concept |
+| `reference/` | `RefBook`, the deliberately simple oracle book |
+| `tests/` | handwritten traces (`unit/`), property tests (`property/`), harness and generators (`support/`) |
+| `benchmarks/`, `scripts/` | W0 control benchmark and evidence-bundle runner |
+| `experiments/runs/` | run manifests and raw benchmark output |
+| `docs/domain/` | the V1 command/event/matching contract |
+| `docs/adr/` | architectural decision records |
+| `docs/lessons/` | model answers for the owner guide |
+| [OWNER_GUIDE.md](OWNER_GUIDE.md) | lessons, reading order, exercises, defense questions |
+
+## License
+
+Not yet chosen. The PRD proposes Apache-2.0 or MIT, pending the owner's decision.

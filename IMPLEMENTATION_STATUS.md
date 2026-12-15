@@ -1,0 +1,131 @@
+# AGORA implementation status
+
+Last updated: **2026-12-15** · Spec: `AGORA_PRD_v1.0.md` (v1.0, 14 Dec 2026) · Phase: **P0 in progress**
+
+Legend: ✅ done and verified here · 🟡 partial / verified with stated limits · ⛔ not met · ⬜ not started.
+"Verified" means a command below was actually run and its output observed on the machine in §5.
+
+## 1. Milestone summary
+
+| ID | Deliverable | Status | Gate result |
+|---|---|---|---|
+| M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); sanitizers and macOS/Linux builds not run (A2, A3). |
+| M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
+| M2 | Pool, dense/sparse optimized books, benchmark framework | ⬜ | — |
+| M3 | Codec, journal, snapshot, replay | ⬜ | — |
+| M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ⬜ | — |
+| M5 | OMS, risk, ledger, local gateway | ⬜ | — |
+| M6 | Scheduler, agents, shadow fill models, educational strategies | ⬜ | — |
+| M7 | Python/CLI end-to-end workflows | ⬜ | — |
+| M8 | Local Studio (learning + evidence modes) | ⬜ | — |
+| M9 | Performance and scaling research | ⬜ | — |
+| M10 | OSS release and owner defense | ⬜ | License not yet chosen (A4). |
+
+Nothing in M2–M10 exists yet. Empty directories `book/ feed/ replay/ execution/ research/ python/ studio/`
+are placeholders from the PRD layout and contain no code.
+
+## 2. Staged plan M0–M10 (requirements → acceptance tests → evidence)
+
+| ID | Requirements | Acceptance tests (gate) | Evidence to produce |
+|---|---|---|---|
+| M0 | §2 stack, §4 types, FR-PERF W0 | Clean Debug/Release (+ASan/UBSan where supported); W0 run with manifest | build logs, `experiments/runs/*-w0/` |
+| M1 | FR-EX-01, FR-EX-02, FR-EX-03 (reference), §4 events, §11 matching/property rows | Handwritten traces for every order type & reject; seeded property flows; invariants after every command; conservation auditor | `ctest` output, property statistics, mutation table |
+| M2 | FR-EX-03 variants 1–3, §9 W1–W4, invariant 7 | Event-for-event + snapshot equality vs reference on all property seeds and handwritten traces; zero hot-path allocations proved by counter; capacity exhaustion atomic | equivalence report, W1 raw replicates on identical hardware, allocation counts |
+| M3 | §4 codecs, FR-REP | Round-trip codec fuzz; replay equality from snapshot + journal; truncated tail recovery; corrupt committed record fails closed; crash between stages | replay verification logs, corruption matrix |
+| M4 | FR-FEED-01..04 | Fixtures per supported ITCH message type against pinned spec revision; malformed/truncated fuzz; gap policy; dataset manifest | supported-message matrix, fuzz corpus stats, manifests |
+| M5 | FR-EXEC-02, -03, -04, -05 | OMS transition table tests incl. cancel/fill race and late reports; worst-case reservations; kill switch quiescence; ledger reconciliation long/short/reversal with fees | reconciliation reports |
+| M6 | FR-SIM-01..04, FR-EXEC-01 | No-lookahead tests; seed determinism; causal ordering; fill-model sensitivity incl. negative results | experiment manifests and preregistrations |
+| M7 | FR-UX CLI + Python | One-command synthetic demo; repeatable run; export; CLI error classes | demo transcript, run directory |
+| M8 | FR-UX Studio | Runs real artifacts end-to-end; no fake metrics; keyboard/a11y checks | E2E test output, screenshots |
+| M9 | FR-PERF full, §13 reports 1–2 | Frozen suite, disjoint seeds, ≥5 replicates, same-environment comparisons | reports with raw data, negative results |
+| M10 | §12 release, §14 defense | Clean builds on all targets, license/data audit, reproducible demo | release checklist, audit |
+
+## 3. M0/M1 gate evidence (commands actually run, 2026-12-15)
+
+```text
+cmake --preset debug   && cmake --build --preset debug   && ctest --preset debug     -> 100% tests passed out of 2
+cmake --preset release && cmake --build --preset release && ctest --preset release   -> 100% tests passed out of 2
+(both presets use -Werror; 0 warnings)
+build/*/tests/agora_unit_tests      -> 34 test case(s) run, 0 failed
+build/*/tests/agora_property_tests  -> 4 test case(s) run, 0 failed
+  property: 64 seeds x 3000 commands -> 384314 events, 39884 trades, 26553 rejects
+  reject breakdown covers 13 reasons; all 5 cancel reasons exercised
+  golden: seed 2026 x 5000 commands -> 10591 events, hash 0x084ce0dac06cbdf9 (Debug == Release)
+```
+
+### What the M1 tests cover
+
+| PRD requirement | Where |
+|---|---|
+| FIFO and price priority, maker-price execution | handwritten `match:*`; auditor checks every trade hits best-priority maker |
+| Partial and multiple fills, rest and crossing | `match:*`, `tif:*` |
+| IOC / FOK / market (bounded) | `tif:*`, `market:*` |
+| Cancel / replace (priority loss, new identity, crossing replace) | `cancel:*`, `replace:*` |
+| Invalid ids, ownership, malformed enums, bounds | `validation:*`, `replace: validation order`, property flow |
+| Arithmetic bounds / overflow | `checked:*` (200k pairs vs 128-bit), `instrument:*`, `market: collar ... int64 limits` |
+| Capacity exhaustion (book, idempotency table, id space) | `capacity:*`, `idempotency: bounded table`, `identity:*` |
+| Idempotent retries / conflicting duplicates | `idempotency:*` |
+| Conservation, no duplicate application, unique exec ids | `EventAuditor` on every event of every test |
+| Order lookup / levels / aggregates / best prices agree | `RefBook::check_invariants` after every command; auditor vs snapshot |
+| Book never crossed after a command | invariants + auditor "rested while marketable" |
+| Determinism | `determinism:*` |
+
+### Mutation check (does the suite catch real bugs?)
+
+Six deliberate bugs were injected one at a time into `reference/src/ref_book.cpp`, then reverted
+(file verified byte-identical afterwards). Property suite run alone with 16 seeds:
+
+| Mutant | Handwritten unit tests | Property suite alone |
+|---|---|---|
+| M1 trade at taker's limit instead of maker price | 7 cases fail | detected, shrunk to 2 commands |
+| M2 FOK without preflight | 1 case fails | detected, shrunk to 5 commands (*) |
+| M3 LIFO instead of FIFO | 2 cases fail | detected ("price-time priority violated: expected maker o6") |
+| M4 cancel leaves a stale index entry | 6 cases fail | detected |
+| M5 IOC residual rests instead of canceling | 2 cases fail | detected, shrunk to 1 command |
+| M6 worst price matched first | 6 cases fail | detected, shrunk to 3 commands |
+
+(*) In the first round M2 **survived** the property suite: the auditor did not know time-in-force. Fix:
+`OrderAccepted` now carries TIF and the auditor maintains its own price-time view (FOK liquidity check,
+exhaustive-matching check, best-maker check). This is a real negative result that changed the design.
+
+## 4. Benchmarks (exploratory; see disclosures)
+
+W0 crossing-pairs control, reference engine, run `experiments/runs/20261215T063040Z-w0/`
+(manifest, 20 raw JSON files, summary). Median of 5 separate-process replicates, Release `-O3 -DNDEBUG`:
+
+| Boundary | Throughput, M ops/s (min–max) | Heap allocs/op | p50 / p99 / p99.9 service time (ns, incl. timer) |
+|---|---|---|---|
+| book | 3.26 (1.54–3.52) | 1.50 | 400 / 1200 / 5300 |
+| exchange | 0.74 (0.60–0.95) | 2.50 | 700 / 4100 / 22700 |
+
+Disclosures: one price, ≤ 1 resting order, not a market; closed loop (service time, not latency under load);
+`steady_clock` resolution here is **100 ns**, so latency values are quantised to 100 ns and include two clock
+reads; shared laptop, no pinning, power plan not controlled, wide dispersion; the reference engine is
+intentionally unoptimized. Not comparable to the PRD's Stage 0 figures (A1). The 104 ms worst case on the
+exchange boundary is *hypothesised* to be idempotency-table rehashing — not verified.
+
+## 5. Environment where verification ran
+
+Windows 11 Pro 10.0.22631 x86-64 · Intel Core i5-1135G7 (4C/8T) · MinGW-w64 GCC 16.2.0 (WinLibs UCRT,
+posix threads) · CMake 4.4.4 · Ninja 1.13.2 · Python 3.12.9. Not a PRD target platform (macOS ARM64 / Linux
+x86-64); see A3.
+
+## 6. Unresolved assumptions and limitations
+
+| ID | Item | Impact | Next action |
+|---|---|---|---|
+| A1 | **Stage 0 starter and logs not present** in the workspace | W0 "reproduce starter" gate not met | Owner to supply; ADR-0007 |
+| A2 | **ASan/UBSan unavailable** on MinGW GCC; TSan not applicable yet (single-threaded) | UB found only by Debug/Release disagreement (one real case, fixed) | Run `asan` preset on Linux/macOS |
+| A3 | **macOS ARM64 / Linux x86-64 builds not run** | Portability claimed by design, not verified | CI or owner machine; compare golden hash |
+| A4 | **License not chosen** (PRD: Apache-2.0 or MIT after owner confirmation) | No LICENSE file yet | Owner decision |
+| A5 | No git repository; manifests use a source-tree SHA-256 instead of a commit | Weaker provenance | Owner to `git init` and commit |
+| A6 | No self-trade prevention (by design, V1) | Same-source orders match | Separate spec later |
+| A7 | Conservative capacity admission refuses fillable GTC orders when full | Documented behaviour | Revisit with preflight in M2 if justified |
+| A8 | Shared venue layer is not cross-checked by engine comparison | Validation bugs rely on handwritten tests | ADR-0004 |
+| A9 | Logical time is carried but not validated (monotonicity, bounds) | Scheduler (M6) must own this | M6 |
+
+## 7. Next step
+
+M2: pool-backed intrusive FIFO book with generation-checked handles, then dense-bitmap and sparse variants,
+each gated on event-for-event equivalence with `RefBook` across the property seeds and handwritten traces
+before any timing is taken; then frozen W1 generator and raw results.
