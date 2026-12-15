@@ -343,3 +343,38 @@ The full table and disclosures are in `docs/measurement/m2-engines.md`. In short
 - **Uncertain:** whether the ms-scale maxima are OS preemption, and anything on other CPUs or compilers.
 - **Unimplemented:** journal and replay (M3) and everything after it. `pool_hashed` exists and passes the gates,
   but is not yet benchmarked.
+
+### 2.9 Follow-up: two performance changes and how they were justified
+
+**pool_hashed** (`HashedLevels` in `price_levels.hpp`). Dense wins on speed because the bitmap finds the next
+price in about three word reads. It loses on memory because it stores a 24-byte `Level` for *every tick*. The
+hashed index keeps the bitmap (1 bit per tick: 0.5 MB per side for 4M ticks) and stores `Level`s only for
+occupied prices, in a pool sized to capacity, located through a hash map. On W2 it uses 30 MB instead of 207 MB
+and runs about 170× faster than the sorted-vector sparse book. In median it is slower than dense, because one
+hash probe per level access costs more than array indexing. A trade-off, reported as one.
+
+**Sequenced idempotency** (ADR-0009, contract §3a). The *method* matters more than the result:
+1. *Measure where the time goes.* The exchange boundary was about 107 ns per command slower than the book
+   boundary on W1-100k.
+2. *Form a hypothesis and test it in isolation.* Replaying only the idempotency traffic cost 85–105 ns per
+   command: one random probe into a ~48 MB table (a cache miss) plus a payload copy.
+3. *Try cheap fixes first, and reject the ones that cheat or don't work.* A locality hash risked pathological
+   probe clusters. A payload fingerprint could turn a conflict into a false acknowledgement. Packing entries
+   was exact and helped a little.
+4. *Recognize when the cost is the specification.* Remembering every command forever is what costs the miss.
+   It also created a cliff: after `dedup_capacity` commands, Exact mode refuses every new command.
+5. *Change the specification only openly:* an ADR, a contract section, a new reject reason, an opt-in mode,
+   and tests proving both the new rules and byte-equality with the old ones wherever they should agree.
+
+The invariant kept unconditionally is **at-most-once execution**. What is given up: a retry older than
+`retry_window` commands of its source is refused (`StaleClientId`) instead of acknowledged, and ids must
+increase per source. Real order-entry protocols already require both.
+
+Defense questions:
+1. Why can't you make the Exact table "fast enough" with a better hash? What does a cache miss cost here, and
+   why is the miss intrinsic to the specification?
+2. Prove that Sequenced mode never executes a `(source, id)` twice, including after the ring has wrapped.
+3. Which streams produce identical events in both modes? Why does the equivalence test skip stale commands
+   instead of comparing them?
+4. Why is `StaleClientId` appended to the enum rather than inserted next to `DuplicateConflict`?
+5. Why is Exact still the default? What evidence would justify flipping it, and how?

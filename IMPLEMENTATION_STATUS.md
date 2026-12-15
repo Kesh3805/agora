@@ -129,6 +129,12 @@ Every mutant is caught by at least one layer; P3 and Ex.3 *only* by the oracle, 
 Pool books: 0.000 heap allocs/op at both boundaries. Exchange boundary: pool books 2.0–3.7 M ops/s; the
 venue layer is now the dominant cost. Replicate ranges of 2–4× reflect an unpinned shared laptop.
 
+**Performance step 1** (`experiments/runs/20261215T092823Z-perf1/`, 540 pinned runs, all valid; analysis in
+`docs/measurement/perf1-idempotency.md`). Opt-in Sequenced idempotency (ADR-0009) vs Exact, pool_dense,
+exchange boundary: **1.9× on W1-10k and 1.4× on W1-100k (non-overlapping ranges)**; 1.3–2.0× median elsewhere.
+Whole venue (pool_dense + Sequenced vs reference + Exact): **3.4–11× on W1–W4, all non-overlapping**;
+p99.9 service time 2.4–4.6 µs vs 10–27 µs. pool_hashed vs pool_dense: unresolved (overlapping ranges).
+
 **W0 (M0 control):**
 
 W0 crossing-pairs control, reference engine, run `experiments/runs/20261215T063040Z-w0/`
@@ -169,5 +175,7 @@ x86-64); see A3.
 
 ## 7. Next step
 
-Performance push on the validated harness: benchmark `pool_hashed` (W2 without dense's memory), then test
-and reduce exchange-boundary overhead (idempotency table locality first). Then M3 (codec, journal, replay).
+Done: `pool_hashed` measured; idempotency overhead measured, then removed by opt-in Sequenced mode
+(ADR-0009). Next candidates, each to be measured before changing: event size (≈130 B per event) and
+emission cost at the book boundary; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec,
+journal, replay).
