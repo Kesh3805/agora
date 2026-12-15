@@ -35,8 +35,8 @@ struct NilHandle {
   static constexpr Handle marker() noexcept { return Handle{kNil, 0}; }
   static constexpr bool is(const Handle& h) noexcept { return h.index == kNil; }
 };
-// Order id -> handle. 16-byte slots, at most 1/4 full (ADR-0008 amendment).
-using OrderIdMap = FixedHashMap<OrderId, Handle, Mix64, NilHandle, 4>;
+// Order id -> handle. 16-byte slots, at most 1/2 full (ADR-0008 amendment).
+using OrderIdMap = FixedHashMap<OrderId, Handle, Mix64, NilHandle, 2>;
 
 template <class Levels>
 class PoolBook {

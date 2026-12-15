@@ -75,14 +75,16 @@ The text above records the original decision. Since then:
 - **Three price indexes, four engines.** `HashedLevels` (`pool_hashed`) joined `DenseLevels` and `SparseLevels`: a
   band-wide occupancy bitmap plus a price → level hash. The oracle and the handwritten traces now run the
   reference, `pool_sparse`, `pool_dense` and `pool_hashed`.
-- **Order id map (`6df2ceb`).** It now has 16-byte slots (an invalid handle marks an empty slot, so no flag is
-  stored) and is at most ¼ full, instead of 24-byte slots at most ½ full. The venue's idempotency table keeps the
-  ½ bound.
-  - Reason: collisions, not hash arithmetic, dominated its cost (from an isolated probe; raw output not stored).
-  - Trade-off: more memory. At a capacity of 126,024 orders the table is 8.4 MB instead of 6.3 MB (computed from
-    slot size and count).
+- **Order id map (`6df2ceb`, then corrected).** It has 16-byte slots (an invalid handle marks an empty slot, so no
+  flag is stored) instead of 24-byte slots, and is at most ½ full, as before.
+  - `6df2ceb` also halved the fill to ¼, because collisions dominated the map's cost in an isolated probe. End to
+    end that was a regression at 100k resting orders (0.78×, 0 of 10 pairs), so it was reverted
+    ([perf3](../measurement/perf3-id-map.md)).
+  - At a capacity of 126,024 orders the table is 4.2 MB; it was 6.3 MB before `6df2ceb` and 8.4 MB in it (computed
+    from slot size and count).
   - Rejected: a single-multiply (Fibonacci) hash. Some id strides gave O(n) probes; a unit test guards against it.
-  - The end-to-end effect is being measured. No speed claim is made here.
+  - Measured against the old map: one configuration of ten is faster under our rule (1.07×), none is slower. The
+    certain gain is memory.
 - **Oracle coverage (`6df2ceb`).** Until that commit the oracle's prices stayed inside one 64-tick bitmap word, so
   the equivalence result above did not exercise crossings between bitmap words or summary levels. Five price
   profiles now do.

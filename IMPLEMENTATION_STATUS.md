@@ -184,7 +184,7 @@ x86-64); see A3.
 |---|---|---|---|
 | A1 | **Stage 0 starter and logs not present** in the workspace | W0 "reproduce starter" gate not met | Owner to supply; ADR-0007 |
 | A2 | ASan/UBSan are unavailable on MinGW GCC. **Resolved for Linux:** GCC 14 and Clang 18 ASan+UBSan builds pass all suites in CI ([run](https://github.com/Kesh3805/agora/actions/runs/49531814600), commit `f26255c`) | Sanitizer findings appear only after a push. TSan not applicable yet (single-threaded) | Keep the CI jobs green |
-| A3 | **macOS ARM64 not verified.** Linux x86-64 passes in CI (GCC 14 Debug/Release, Clang 18 Debug; [run](https://github.com/Kesh3805/agora/actions/runs/49531814600)) with the same golden hash as Windows | macOS portability claimed by design only | macOS job added to `ci.yml`; result to be recorded here |
+| A3 | macOS ARM64: **resolved 2026-12-15.** AppleClang release and ASan+UBSan builds pass all suites in CI ([run](https://github.com/Kesh3805/agora/actions/runs/49535719037), commit `456465b`). Linux x86-64 passes in CI (GCC 14 Debug/Release, Clang 18 Debug; [run](https://github.com/Kesh3805/agora/actions/runs/49531814600)) with the same golden hash as Windows | No macOS benchmarks | Keep the CI jobs green |
 | A4 | ~~License not chosen~~ **Resolved 2026-12-15:** owner chose Apache-2.0 (`LICENSE`) | — | Third-party data/spec terms still audited per dataset (M4, M10) |
 | A5 | ~~No git repository~~ **Resolved 2026-12-15:** public repo https://github.com/Kesh3805/agora. The W0 run predates it and records only a source-tree SHA-256; new runs record the git revision too | — | — |
 | A6 | No self-trade prevention (by design, V1) | Same-source orders match | Separate spec later |
@@ -197,9 +197,8 @@ x86-64); see A3.
 ## 7. Next step
 
 Done: `pool_hashed` measured; idempotency overhead measured, then reduced by opt-in Sequenced mode (ADR-0009);
-event emission made in-place (perf step 2); order id map made compact and at most 1/4 full (`6df2ceb`, ADR-0008
-amendment). The old map cost about 41 ns per find + erase + insert (from an isolated probe; raw output not
-stored); the end-to-end effect of the new one is being measured. Next: re-measure all engines against the
+event emission made in-place (perf step 2); order id map made compact (16-byte slots). Filling it at most 1/4
+was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). Next: re-measure all engines against the
 reference; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec, journal, replay).
 
 ## Corrections (2026-12-15)

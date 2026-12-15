@@ -219,7 +219,7 @@ generations match. The test `pool_book: hot slot reuse...` reuses one slot 10,00
 handle never resolves. Mutant P7 (no generation bump) is caught by it.
 
 **Open addressing with backward-shift deletion.** `FixedHashMap` stores entries inline in a power-of-two table,
-at most half full (a quarter for the order id map since `6df2ceb`), and on collision probes forward (*linear
+at most half full, and on collision probes forward (*linear
 probing*). Deletion cannot just empty a slot: that would break the probe chain of a later key that collided past
 it. Tombstones fix that but accumulate under churn. *Backward shift* closes the gap by moving later entries back
 when that is legal, so the table stays as if the deleted key had never been inserted. Mutant P5 (no shift) is

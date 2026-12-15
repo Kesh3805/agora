@@ -4,9 +4,9 @@
 // allocation after init: zero").
 //
 // - Linear probing; table size = next power of two >= Room * max_entries, so
-//   the load factor never exceeds 1/Room. Collisions, not hash arithmetic,
-//   dominate lookup cost (docs/measurement/perf3-id-map.md): Room = 4 buys
-//   speed with memory.
+//   the load factor never exceeds 1/Room. A larger Room means fewer
+//   collisions but a larger table; with 100k entries the larger table was
+//   slower end to end (docs/measurement/perf3-id-map.md).
 // - Empty: void stores a `used` flag per slot. A policy type instead reserves
 //   one V as the empty marker (static V marker(); static bool is(const V&)),
 //   which removes the flag and its padding; insert() refuses that value.
