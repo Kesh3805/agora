@@ -1,6 +1,7 @@
 // Snapshot files: encoding, snapshot plus tail on every engine, fallback when
 // a snapshot is unusable, and crashes while one is written.
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -141,8 +142,8 @@ TEST_CASE("snapshot: every flipped bit and every truncation is refused") {
       FAIL("cut at " + std::to_string(n) + " not reported as cut off");
       return;
     }
-  Bytes longer = b;
-  longer.push_back(0);
+  Bytes longer(b.size() + 1);
+  std::copy(b.begin(), b.end(), longer.begin());
   CHECK(decode_status(longer) == ReadStatus::Invalid);
   CHECK(decode_status(plan.bytes) == ReadStatus::Invalid);  // a journal chunk is no snapshot
 }
