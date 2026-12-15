@@ -29,14 +29,14 @@ jobs:
       CXX: ${{ matrix.cxx }}
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build ${{ startsWith(matrix.cxx, 'g++') && 'g++-14' || 'clang-18' }}
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }} --verbose
 
   macos:
-    runs-on: macos-14  # ARM64
+    runs-on: macos-latest  # ARM64
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -44,7 +44,7 @@ jobs:
         preset: [release, asan]
     name: macos arm64 ${{ matrix.preset }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: command -v ninja || brew install ninja
       - run: c++ --version && cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}

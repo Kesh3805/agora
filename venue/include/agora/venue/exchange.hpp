@@ -6,11 +6,13 @@
 // order is part of the contract (it decides which reject reason wins) and is
 // documented in docs/domain/command-event-contract.md §3.
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "agora/core/checked.hpp"
@@ -18,29 +20,10 @@
 #include "agora/core/emitter.hpp"
 #include "agora/core/fixed_hash_map.hpp"
 #include "agora/core/instrument.hpp"
+#include "agora/venue/exchange_state.hpp"
 #include "agora/venue/order_book.hpp"
 
 namespace agora {
-
-// Idempotency contract: docs/domain/command-event-contract.md §3 (Exact) and
-// §3a (Sequenced); rationale in docs/adr/0009-sequenced-idempotency.md.
-enum class IdempotencyMode : std::uint8_t {
-  Exact = 1,      // remember every (source, client_cmd_id); any order; lifetime limit dedup_capacity
-  Sequenced = 2,  // ids increase per source; retries acknowledged within retry_window; no lifetime limit
-};
-
-struct ExchangeConfig {
-  IdempotencyMode idempotency = IdempotencyMode::Exact;
-  // Exact: maximum distinct (source, client_cmd_id) keys remembered.
-  // Storage is reserved up front (no allocation per command); must be < 2^32.
-  std::size_t dedup_capacity = std::size_t{1} << 16;
-  // Sequenced: distinct sources remembered, and recorded commands kept per
-  // source for retry acknowledgement. max_sources * retry_window < 2^32.
-  std::size_t max_sources = 256;
-  std::size_t retry_window = 256;
-  // First venue order id; tests set it near the maximum to exercise exhaustion.
-  OrderId first_order_id = 1;
-};
 
 template <OrderBook Book>
 class Exchange {
@@ -120,6 +103,63 @@ class Exchange {
   Seq events_emitted() const noexcept { return next_event_seq_ - 1; }
   std::size_t dedup_size() const noexcept { return dedup_entries_.size(); }
   std::size_t sources_known() const noexcept { return seq_sources_.size(); }
+
+  // Complete semantic state in canonical order. Nullopt if any book's
+  // invariants fail: restoring recomputes level aggregates, so exporting a
+  // drifted book would hide the defect instead of reporting it.
+  std::optional<ExchangeState> export_state() const {
+    ExchangeState s;
+    s.config = cfg_;
+    s.next_ingress_seq = next_ingress_;
+    s.next_event_seq = next_event_seq_;
+    s.next_exec_id = next_exec_id_;
+    s.next_order_id = next_order_id_;
+    s.instruments.reserve(venues_.size());
+    for (const auto& [id, v] : venues_) {  // std::map: ascending id
+      if (!v.book.check_invariants().empty()) return std::nullopt;
+      InstrumentState& in = s.instruments.emplace_back();
+      in.spec = v.spec;
+      in.session = v.session;
+      in.orders.reserve(v.book.resting_count());
+      const BookSnapshot snap = v.book.snapshot();
+      append_rows(snap.bids, Side::Buy, in.orders);
+      append_rows(snap.asks, Side::Sell, in.orders);
+    }
+    if (sequenced())
+      export_rings(s.idempotency);
+    else
+      export_dedup(s.idempotency);
+    return s;
+  }
+
+  // Loads a state into a freshly constructed exchange with the same config.
+  // All or nothing: on any error, or if an allocation throws, the exchange is
+  // still fresh. Everything is checked before the first order is submitted,
+  // because a book given a crossed state would trade it without complaint.
+  [[nodiscard]] RestoreError restore_state(const ExchangeState& s) {
+    if (const RestoreError e = check_state(s); e != RestoreError::None) return e;
+
+    // Books are built aside and swapped in at the end.
+    std::map<InstrumentId, Venue> venues;
+    for (const InstrumentState& in : s.instruments) {
+      Venue& v = venues.try_emplace(in.spec.id, in.spec).first->second;
+      v.session = in.session;
+      if (!rebuild(v.book, in)) return RestoreError::RebuildMismatch;
+    }
+
+    // From here on nothing can fail: storage was reserved by the constructor
+    // and check_state() bounded every count.
+    venues_.swap(venues);
+    if (sequenced())
+      restore_rings(s.idempotency);
+    else
+      restore_dedup(s.idempotency);
+    next_ingress_ = s.next_ingress_seq;
+    next_event_seq_ = s.next_event_seq;
+    next_exec_id_ = s.next_exec_id;
+    next_order_id_ = s.next_order_id;
+    return RestoreError::None;
+  }
 
  private:
   struct DedupEntry;  // defined below; declared here for the helpers' signatures
@@ -250,6 +290,13 @@ class Exchange {
     static DedupEntry of(const Command& c, Seq ingress) noexcept {
       return {c.price, c.qty, c.order_id, ingress, c.instrument, c.type, c.side, c.order_type, c.tif, c.session};
     }
+    static DedupEntry of(const IdempotencyRow& r) noexcept {
+      return {r.price, r.qty,  r.order_id,   r.ingress_seq, r.instrument,
+              r.type,  r.side, r.order_type, r.tif,         r.session};
+    }
+    IdempotencyRow row(SourceId source, ClientCmdId cid) const noexcept {
+      return {source, cid, ingress_seq, instrument, type, side, order_type, tif, price, qty, order_id, session};
+    }
     Command command(SourceId source, ClientCmdId cid) const noexcept {
       Command c;
       c.type = type;
@@ -269,20 +316,7 @@ class Exchange {
   static_assert(sizeof(DedupEntry) <= 48, "dedup entry should stay packed");
 
   static ExchangeConfig check_config(const ExchangeConfig& c) {
-    constexpr std::size_t kU32 = std::numeric_limits<std::uint32_t>::max();
-    // Id 0 means "no order": an order with id 0 could never be canceled.
-    if (c.first_order_id == kNoOrder)
-      throw std::invalid_argument("ExchangeConfig::first_order_id must not be 0 (kNoOrder)");
-    if (c.idempotency == IdempotencyMode::Exact) {
-      if (c.dedup_capacity == 0 || c.dedup_capacity >= kU32)
-        throw std::invalid_argument("ExchangeConfig::dedup_capacity must be in [1, 2^32 - 1)");
-    } else if (c.idempotency == IdempotencyMode::Sequenced) {
-      if (c.max_sources == 0 || c.retry_window == 0 || c.max_sources >= kU32 || c.retry_window >= kU32 ||
-          c.max_sources * c.retry_window >= kU32)
-        throw std::invalid_argument("ExchangeConfig: need max_sources, retry_window >= 1 and product < 2^32");
-    } else {
-      throw std::invalid_argument("ExchangeConfig::idempotency is not a valid mode");
-    }
+    if (const char* problem = config_problem(c)) throw std::invalid_argument(problem);
     return c;
   }
 
@@ -354,6 +388,104 @@ class Exchange {
     v.session = cmd.session;
     em.session_changed(cmd.session);
     if (cmd.session == SessionState::Closed) v.book.expire_all(em);
+  }
+
+  // ---- export / restore (cold path) ----------------------------------------
+
+  static void append_rows(const std::vector<SnapshotLevel>& levels, Side side, std::vector<OrderRow>& out) {
+    for (const SnapshotLevel& l : levels)
+      for (const SnapshotOrder& o : l.orders) out.push_back(OrderRow{side, l.price, o.id, o.source, o.qty});
+  }
+
+  // The keys exist only in the hash map, the payloads only in dedup_entries_.
+  void export_dedup(std::vector<IdempotencyRow>& out) const {
+    out.resize(dedup_entries_.size());
+    // Entry index = insertion order = ascending ingress, so placing each row
+    // at its index gives the canonical order whatever the hash layout is.
+    dedup_.for_each([&](const DedupKey& k, std::uint32_t i) { out[i] = dedup_entries_[i].row(k.source, k.id); });
+  }
+
+  void export_rings(std::vector<IdempotencyRow>& out) const {
+    std::vector<std::pair<SourceId, std::uint32_t>> sources;
+    sources.reserve(seq_sources_.size());
+    seq_index_.for_each([&](SourceId id, std::uint32_t i) { sources.emplace_back(id, i); });
+    std::sort(sources.begin(), sources.end());
+    const std::size_t w = cfg_.retry_window;
+    for (const auto& [id, i] : sources) {
+      const SourceState& src = seq_sources_[i];
+      const std::size_t oldest = (src.next + w - src.count) % w;
+      for (std::size_t k = 0; k < src.count; ++k) {
+        const std::size_t slot = src.base + (oldest + k) % w;
+        out.push_back(seq_entries_[slot].row(id, seq_ids_[slot]));
+      }
+    }
+  }
+
+  RestoreError check_state(const ExchangeState& s) const {
+    if (!venues_.empty() || next_ingress_ != 1) return RestoreError::NotFresh;
+    if (config_problem(s.config) != nullptr) return RestoreError::InvalidConfig;
+    if (!(s.config == cfg_)) return RestoreError::ConfigMismatch;
+    if (s.next_ingress_seq == 0 || s.next_event_seq == 0 || s.next_exec_id == 0 || s.next_order_id == 0)
+      return RestoreError::InvalidCounter;
+    if (s.next_order_id < cfg_.first_order_id) return RestoreError::OrderIdCounterTooLow;
+    const InstrumentState* prev = nullptr;
+    for (const InstrumentState& in : s.instruments) {
+      if (prev != nullptr && in.spec.id <= prev->spec.id) return RestoreError::InstrumentOrder;
+      if (validate(in.spec) != SpecError::None) return RestoreError::InvalidInstrument;
+      if (Book::supports(in.spec) != SpecError::None) return RestoreError::UnsupportedInstrument;
+      if (const RestoreError e = state_check::instrument(in, cfg_.first_order_id, s.next_order_id);
+          e != RestoreError::None)
+        return e;
+      prev = &in;
+    }
+    if (const RestoreError e = state_check::unique_order_ids(s.instruments); e != RestoreError::None) return e;
+    return sequenced() ? state_check::sequenced_rows(s) : state_check::exact_rows(s);
+  }
+
+  // Submits the rows as GTC orders, which rest in FIFO order because a checked
+  // state is uncrossed. Events and counters are scratch: these orders were
+  // already announced when they first rested. False if the result is wrong.
+  static bool rebuild(Book& book, const InstrumentState& in) {
+    std::vector<Event> events;
+    Seq event_seq = 1;
+    ExecId exec_id = 1;
+    EventEmitter em(events, event_seq, exec_id, Envelope{});
+    for (const OrderRow& o : in.orders) {
+      events.clear();
+      book.submit(o.id, o.source, o.side, o.price, o.qty, TimeInForce::GTC, CancelReason::None, em);
+    }
+    if (!book.check_invariants().empty()) return false;
+    BookSnapshot expected;
+    for (const OrderRow& o : in.orders) {
+      std::vector<SnapshotLevel>& levels = o.side == Side::Buy ? expected.bids : expected.asks;
+      if (levels.empty() || levels.back().price != o.price) levels.push_back(SnapshotLevel{o.price, 0, {}});
+      levels.back().total_qty += o.qty;  // cannot overflow: see state_check::instrument
+      levels.back().orders.push_back(SnapshotOrder{o.id, o.source, o.qty});
+    }
+    return book.snapshot() == expected;
+  }
+
+  void restore_dedup(const std::vector<IdempotencyRow>& rows) noexcept {
+    for (const IdempotencyRow& r : rows) {
+      dedup_.insert(DedupKey{r.source, r.client_cmd_id}, static_cast<std::uint32_t>(dedup_entries_.size()));
+      dedup_entries_.push_back(DedupEntry::of(r));
+    }
+  }
+
+  // Each ring restarts at phase 0. Only the order of its entries is
+  // observable, not where the oldest one sits.
+  void restore_rings(const std::vector<IdempotencyRow>& rows) noexcept {
+    SourceId current = 0;  // meaningful once a source is registered
+    for (const IdempotencyRow& r : rows) {
+      if (seq_sources_.empty() || r.source != current) {
+        const auto idx = static_cast<std::uint32_t>(seq_sources_.size());
+        seq_sources_.push_back(SourceState{0, static_cast<std::uint32_t>(idx * cfg_.retry_window), 0, 0});
+        seq_index_.insert(r.source, idx);
+        current = r.source;
+      }
+      const DedupEntry e = DedupEntry::of(r);
+      seq_record(seq_sources_.back(), e.command(r.source, r.client_cmd_id), r.ingress_seq);
+    }
   }
 
   ExchangeConfig cfg_;

@@ -20,6 +20,10 @@ MAP = "core/include/agora/core/fixed_hash_map.hpp"
 BITS = "book/include/agora/book/hier_bitmap.hpp"
 CANON = "core/src/canonical.cpp"
 FRAME = "replay/src/frame.cpp"
+STATE = "venue/include/agora/venue/exchange_state.hpp"
+VENUE = "venue/include/agora/venue/exchange.hpp"
+JRNL = "replay/src/journal_format.cpp"
+REPLAY = "replay/include/agora/replay/replayer.hpp"
 CRC = "core/include/agora/core/crc32c.hpp"
 
 # (name, file, original text (must occur exactly once), replacement)
@@ -31,12 +35,12 @@ MUTANTS = [
     ("map-capacity-off-by-one", MAP, "if (size_ >= max_ ||", "if (size_ > max_ ||"),
     ("map-fibonacci-hash", MAP, "    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;\n    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;\n    return z ^ (z >> 31);",
      "    return (z * 0x9E3779B97F4A7C15ull) >> 49;"),
-    ("bitmap-set-skips-parent", BITS, "if (!was_zero) return;", "return;"),
+    ("bitmap-set-skips-parent", BITS, "if (!was_zero) return;", "if (was_zero || true) return;"),
     ("bitmap-clear-skips-parent", BITS, "if (w != 0) return;", "return;"),
     ("bitmap-next-skips-word", BITS, "pos = (pos >> 6) + 1;", "pos = (pos >> 6) + 2;"),
     ("codec-price-qty-swapped", CANON, "r.u8(tif) && r.i64(c.price) && r.i64(c.qty)", "r.u8(tif) && r.i64(c.qty) && r.i64(c.price)"),
     ("codec-normalizes-side", CANON, "  c.side = static_cast<Side>(side);", "  c.side = side > 2 ? Side{} : static_cast<Side>(side);"),
-    ("codec-skips-event-check", CANON, "  if (!emittable(e)) return false;\n", ""),
+    ("codec-skips-event-check", CANON, "  if (!emittable(e)) return false;\n", "  (void)emittable(e);\n"),
     ("crc-wrong-polynomial", CRC, "0x82F63B78u", "0xEDB88320u"),
     ("frame-ignores-header-crc", FRAME, "if (!read || crc32c(rest.first(kFrameHeaderBytes - 4)) != header_crc)", "if (!read)"),
     ("frame-ignores-body-crc", FRAME, "if (crc32c(body) != body_crc) return FrameStatus::BadBody;", ""),
@@ -44,13 +48,24 @@ MUTANTS = [
     ("frame-ignores-reserved", FRAME, " || reserved != 0", ""),
     ("frame-wrong-seq-as-cut", FRAME, "  if (seq != expected_seq_) return FrameStatus::BadSequence;\n\n  if (rest.size() - kFrameHeaderBytes < body_len) return FrameStatus::ShortBody;\n",
      "  if (rest.size() - kFrameHeaderBytes < body_len) return FrameStatus::ShortBody;\n  if (seq != expected_seq_) return FrameStatus::BadSequence;\n"),
+    ("venue-accepts-order-id-0", STATE, "if (c.first_order_id == kNoOrder)", "if (false)"),
+    ("restore-accepts-crossed-book", STATE, "best_bid->price >= best_ask->price", "best_bid->price > best_ask->price"),
+    ("restore-forgets-exec-id", VENUE, "    next_exec_id_ = s.next_exec_id;\n", ""),
+    ("restore-forgets-session", VENUE, "      v.session = in.session;\n", ""),
+    ("restore-forgets-idempotency", VENUE, "      restore_dedup(s.idempotency);\n", "      dedup_entries_.clear();\n"),
+    ("export-ring-wrong-phase", VENUE, "const std::size_t slot = src.base + (oldest + k) % w;", "const std::size_t slot = src.base + k;"),
+    ("journal-drops-last-flag", JRNL, "events.empty() ? kFlagLast : std::uint8_t{0}", "std::uint8_t{0}"),
+    ("journal-cut-txn-is-clean", JRNL, 'if (s == ReadStatus::End && part > 0) return fail(ReadStatus::CutOff, "transaction without its last part");', ""),
+    ("journal-ignores-ingress-gap", JRNL, 'if (ingress != next_ingress_) return fail(ReadStatus::Invalid, "command sequence gap or repeat");', ""),
+    ("journal-mark-covers-itself", JRNL, "      proven_end_ = offset;", "      proven_end_ = kFileHeaderBytes + frames_.position();"),
+    ("replay-compares-count-only", REPLAY, "canonical::first_divergence(txn.events, got)", "txn.events.size() == got.size() ? -1 : 0"),
 ]
-SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests"]
+SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests"]
 
 
 def run_suite(exe: Path) -> str:
     try:
-        rc = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, timeout=600).returncode
+        rc = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, timeout=300).returncode
     except subprocess.TimeoutExpired:
         return "HANG"
     return "pass" if rc == 0 else "FAIL"
