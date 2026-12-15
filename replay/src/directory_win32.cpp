@@ -269,6 +269,16 @@ class Win32Directory final : public Directory {
     return ::SetFileInformationByHandle(file.get(), FileEndOfFileInfo, &end, sizeof end) != 0 && flush(file);
   }
 
+  bool rewrite(const std::string& name, std::uint64_t offset) override {
+    std::wstring path;
+    std::vector<std::uint8_t> bytes;
+    if (!file_path(name, path) || !read(name, bytes) || offset > bytes.size()) return false;
+    Handle file = open_for_write(path, OPEN_EXISTING);
+    if (!file.valid()) return false;
+    Win32AppendFile out(std::move(file), offset);
+    return out.append(std::span<const std::uint8_t>(bytes).subspan(static_cast<std::size_t>(offset))) && out.sync();
+  }
+
   // DeleteFileW page: fails while another handle without FILE_SHARE_DELETE is
   // open, and says nothing about when the removal reaches the disk.
   bool remove(const std::string& name) override {

@@ -10,18 +10,9 @@
 namespace agora::replay {
 
 namespace {
+constexpr std::uint64_t kCloseBytes = kFrameHeaderBytes + 16;
 constexpr std::string_view kTmp = ".tmp";
 bool is_chunk(const std::string& n) { return n.starts_with("chunk-") && n.ends_with(".agj"); }
-
-// New file under its final name, complete and synced before the name exists.
-bool write_file(Directory& dir, const std::string& name, std::span<const std::uint8_t> bytes) {
-  const std::string tmp = name + std::string(kTmp);
-  {
-    const auto f = dir.create(tmp);
-    if (!f || !f->append(bytes) || !f->sync()) return false;
-  }
-  return dir.publish(tmp, name);
-}
 
 bool remove_leftovers(Directory& dir, const std::vector<std::string>& names) {
   return std::all_of(names.begin(), names.end(),
@@ -54,6 +45,33 @@ std::string chunk_name(std::uint32_t index) {
   return b;
 }
 
+std::string snapshot_name(Seq covered) {
+  char b[40];
+  std::snprintf(b, sizeof b, "snap-%020llu.ags", static_cast<unsigned long long>(covered));
+  return b;
+}
+
+std::vector<Seq> snapshots_in(const std::vector<std::string>& names) {
+  std::vector<Seq> found;
+  for (const std::string& n : names) {
+    if (n.size() != 29 || !n.starts_with("snap-")) continue;
+    Seq v = 0;
+    for (std::size_t i = 5; i < 25; ++i) v = v * 10 + static_cast<Seq>(static_cast<unsigned char>(n[i]) - '0');
+    if (snapshot_name(v) == n) found.push_back(v);  // anything malformed does not print back the same
+  }
+  std::sort(found.rbegin(), found.rend());
+  return found;
+}
+
+bool write_file(Directory& dir, const std::string& name, std::span<const std::uint8_t> bytes) {
+  const std::string tmp = name + std::string(kTmp);
+  {
+    const auto f = dir.create(tmp);
+    if (!f || !f->append(bytes) || !f->sync()) return false;
+  }
+  return dir.publish(tmp, name);
+}
+
 // ---- writer ----------------------------------------------------------------
 
 std::unique_ptr<JournalWriter> JournalWriter::create(Directory& dir, JournalMeta meta, WriterOptions opt,
@@ -63,7 +81,8 @@ std::unique_ptr<JournalWriter> JournalWriter::create(Directory& dir, JournalMeta
   std::vector<std::string> names;
   err = JournalError::Io;
   if (!dir.list(names)) return nullptr;
-  if (std::any_of(names.begin(), names.end(), is_chunk)) {
+  // Snapshots without chunks mean that a journal was lost, not that none was.
+  if (std::any_of(names.begin(), names.end(), is_chunk) || !snapshots_in(names).empty()) {
     err = JournalError::Exists;
     return nullptr;
   }
@@ -129,33 +148,49 @@ bool JournalWriter::finish_chunk() {
   return flush(true);
 }
 
-JournalError JournalWriter::append(const Command& cmd, Seq ingress, std::span<const Event> events) {
+// An exception (memory exhausted) can leave a record half encoded, so it stops
+// the writer like an I/O error does.
+template <class Step>
+JournalError JournalWriter::guarded(Step step) noexcept {
   if (stopped_) return JournalError::Stopped;
-  if (chunk_has_txn_ && encoder_.chunk_offset() + JournalEncoder::txn_bytes(events.size()) > opt_.chunk_target)
-    if (!finish_chunk() || !start_chunk()) return stop(JournalError::Io);
-  // The mark opens the batch AFTER the sync it reports, never the same batch.
-  if (buffer_.empty() && mark_due_ && encoder_.meta().durability == DurabilityMode::BatchFsync) {
-    encoder_.durable_mark(buffer_);
-    mark_due_ = false;
+  try {
+    const JournalError e = step();
+    return e == JournalError::None ? e : stop(e);
+  } catch (const std::exception&) {
+    return stop(JournalError::EngineFailed);
   }
-  if (!encoder_.append(cmd, ingress, events, buffer_)) return stop(JournalError::Rejected);
-  chunk_has_txn_ = true;
-  return JournalError::None;
 }
 
-JournalError JournalWriter::commit() {
-  if (stopped_) return JournalError::Stopped;
-  if (buffer_.empty()) return JournalError::None;
-  if (!flush(encoder_.meta().durability == DurabilityMode::BatchFsync)) return stop(JournalError::Io);
-  return JournalError::None;
+JournalError JournalWriter::append(const Command& cmd, Seq ingress, std::span<const Event> events) {
+  return guarded([&] {
+    if (chunk_has_txn_ && encoder_.chunk_offset() + JournalEncoder::txn_bytes(events.size()) > opt_.chunk_target)
+      if (!finish_chunk() || !start_chunk()) return JournalError::Io;
+    // The mark opens the batch AFTER the sync it reports, never the same batch.
+    if (buffer_.empty() && mark_due_ && encoder_.meta().durability == DurabilityMode::BatchFsync) {
+      encoder_.durable_mark(buffer_);
+      mark_due_ = false;
+    }
+    if (!encoder_.append(cmd, ingress, events, buffer_)) return JournalError::Rejected;
+    chunk_has_txn_ = true;
+    return JournalError::None;
+  });
+}
+
+JournalError JournalWriter::commit(bool force_sync) {
+  return guarded([&] {
+    if (buffer_.empty() && !force_sync) return JournalError::None;
+    return flush(force_sync || encoder_.meta().durability == DurabilityMode::BatchFsync) ? JournalError::None
+                                                                                        : JournalError::Io;
+  });
 }
 
 JournalError JournalWriter::close() {
-  if (stopped_) return JournalError::Stopped;
-  if (!finish_chunk()) return stop(JournalError::Io);
-  stopped_ = true;
-  file_.reset();
-  return JournalError::None;
+  return guarded([&] {
+    if (!finish_chunk()) return JournalError::Io;
+    stopped_ = true;
+    file_.reset();
+    return JournalError::None;
+  });
 }
 
 // ---- recovery --------------------------------------------------------------
@@ -169,8 +204,11 @@ struct Later {
 
 // Looks for intact records after damage. The damaged record's length cannot
 // be trusted, so every offset is tried; cheap field checks come first.
-Later scan_later(std::span<const std::uint8_t> file, std::uint64_t from) {
+// `bad_record` is the sequence number the damaged record should have had.
+Later scan_later(std::span<const std::uint8_t> file, std::uint64_t from, std::uint64_t bad_record) {
   Later found;
+  // Crafted headers could make us checksum the same bytes over and over.
+  std::uint64_t budget = 8 * std::uint64_t{file.size()};
   for (std::uint64_t at = from; at + kFrameHeaderBytes <= file.size(); ++at) {
     const auto h = file.subspan(at, kFrameHeaderBytes);
     canonical::ByteReader r(h);
@@ -185,10 +223,25 @@ Later scan_later(std::span<const std::uint8_t> file, std::uint64_t from) {
         file.size() - at - kFrameHeaderBytes < len || crc32c(h.first(kFrameHeaderBytes - 4)) != header_crc)
       continue;
     const auto body = file.subspan(at + kFrameHeaderBytes, len);
+    if (len > budget) {
+      found.frame = true;  // undecided: treated as unexplained damage
+      return found;
+    }
+    budget -= len;
     if (crc32c(body) != body_crc) continue;
     found.frame = true;
     const auto t = static_cast<RecordType>(type);
-    if (t == RecordType::DurableMark || t == RecordType::Close) {
+    // Command fields are chosen by clients and could spell out such a record.
+    // A real one knows its place: a mark names its offset, CLOSE ends the file.
+    bool in_place = false;
+    if (t == RecordType::DurableMark && len == 24) {
+      canonical::ByteReader m(body);
+      std::uint64_t record = 0, ingress = 0, offset = 0;
+      in_place = m.u64(record) && m.u64(ingress) && m.u64(offset) && offset == at && record == seq - 1;
+    } else if (t == RecordType::Close) {
+      in_place = at + kFrameHeaderBytes + len == file.size();
+    }
+    if (in_place && seq > bad_record) {
       found.proof = true;
       return found;
     }
@@ -208,7 +261,9 @@ RecoverReport inspect(Directory& dir, const RecoverOptions& opt) {
   };
   std::vector<std::string> names;
   if (!dir.list(names)) return fail(JournalError::Io, "cannot list the directory");
+  const std::vector<Seq> snapshots = snapshots_in(names);
   std::erase_if(names, [](const std::string& n) { return !is_chunk(n); });
+  if (names.empty() && !snapshots.empty()) return fail(JournalError::Corrupt, "snapshots exist but no chunk file");
   if (names.empty()) return fail(JournalError::NoJournal, "no chunk file");
   std::sort(names.begin(), names.end());
 
@@ -251,6 +306,8 @@ RecoverReport inspect(Directory& dir, const RecoverOptions& opt) {
     }
     rep.offset = r.good_end();
     rep.closed = r.closed();
+    // CLOSE proves what is before it; its own sync may have failed.
+    rep.proven = r.closed() ? rep.offset - kCloseBytes : r.proven_end();
 
     if (!last) {
       // The next chunk is created only after this one is closed and synced.
@@ -259,18 +316,18 @@ RecoverReport inspect(Directory& dir, const RecoverOptions& opt) {
       rep.cut_bytes = bytes.size() - rep.offset;
       const std::string where = std::string(r.detail()) + " at offset " + std::to_string(r.failed_at());
       if (s == ReadStatus::Invalid || r.closed()) return fail(JournalError::Corrupt, where);
-      if (s == ReadStatus::Damaged) {
-        const auto rest = std::span<const std::uint8_t>(bytes).subspan(r.failed_at());
-        const bool zeros = std::all_of(rest.begin(), rest.end(), [](std::uint8_t b) { return b == 0; });
-        if (!zeros) {
-          const Later later = scan_later(bytes, r.failed_at() + 1);
-          if (later.proof) return fail(JournalError::Corrupt, where + ", before a point recorded as synced");
-          if (!opt.discard_unproven)
-            return fail(JournalError::UnprovenDamage,
-                        where + (later.frame ? ", with intact records after it" : ", not shaped like a cut-off write"));
-        }
-      }
-      rep.detail = "unfinished tail: " + where;
+      // A cut-off record claims more bytes than follow it. If intact records
+      // do follow, bytes went missing in the middle: no interrupted append.
+      const auto rest = std::span<const std::uint8_t>(bytes).subspan(r.failed_at());
+      const bool crash_shaped =
+          s == ReadStatus::CutOff || std::all_of(rest.begin(), rest.end(), [](std::uint8_t b) { return b == 0; });
+      const Later later = scan_later(bytes, r.failed_at() + 1, r.good_record_seq());
+      if (later.proof) return fail(JournalError::Corrupt, where + ", before a point recorded as synced");
+      const bool unproven = !crash_shaped || later.frame;
+      if (unproven && !opt.discard_unproven)
+        return fail(JournalError::UnprovenDamage,
+                    where + (later.frame ? ", with intact records after it" : ", not shaped like a cut-off write"));
+      rep.detail = (unproven ? "unproven damage, discarded on request: " : "unfinished tail: ") + where;
     }
     next_record = r.good_record_seq();
     prev_crc = r.close_crc();
@@ -282,6 +339,12 @@ RecoverReport inspect(Directory& dir, const RecoverOptions& opt) {
     return fail(JournalError::MissingCommitted, "journal ends at command " + std::to_string(rep.last_ingress) +
                                                     ", but command " + std::to_string(opt.require_ingress) +
                                                     " was acknowledged");
+  // A snapshot gets its name only after the journal it covers was synced, so
+  // even an unreadable one proves how far the journal once reached.
+  if (!snapshots.empty() && snapshots.front() > rep.last_ingress)
+    return fail(JournalError::MissingCommitted, "journal ends at command " + std::to_string(rep.last_ingress) +
+                                                    ", but a snapshot covers command " +
+                                                    std::to_string(snapshots.front()));
   return rep;
 }
 
@@ -315,8 +378,7 @@ RecoverReport recover(Directory& dir, const RecoverOptions& opt) {
     }
     if (!dir.truncate(rep.chunk, rep.offset)) return io("cannot cut the tail");
   }
-  const auto f = dir.open_append(rep.chunk);
-  if (!f || !f->sync()) return io("cannot sync the recovered journal");
+  if (!dir.rewrite(rep.chunk, rep.proven)) return io("cannot sync the recovered journal");
   return rep;
 }
 
@@ -329,6 +391,7 @@ ReadStatus JournalSource::next(Transaction& out) {
       if (const ReadStatus s = reader_->open(); s != ReadStatus::Ok) return s;
     }
     const ReadStatus s = reader_->next(out);
+    if (s == ReadStatus::Ok && out.ingress_seq <= after_) continue;
     if (s != ReadStatus::End) return s;
     reader_.reset();
   }

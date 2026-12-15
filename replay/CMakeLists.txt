@@ -1,4 +1,4 @@
-add_library(agora_replay STATIC src/frame.cpp src/journal_format.cpp src/replayer.cpp src/journal.cpp)
+add_library(agora_replay STATIC src/frame.cpp src/journal_format.cpp src/replayer.cpp src/journal.cpp src/snapshot.cpp)
 if(WIN32)
   target_sources(agora_replay PRIVATE src/directory_win32.cpp)
 else()

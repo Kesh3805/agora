@@ -233,6 +233,15 @@ class PosixDirectory final : public Directory {
     return rc == 0 && flush_data(file);
   }
 
+  bool rewrite(const std::string& name, std::uint64_t offset) override {
+    std::vector<std::uint8_t> bytes;
+    if (!read_into(name, bytes) || offset > bytes.size()) return false;
+    Fd file = open_at(dir_.get(), name.c_str(), O_WRONLY | O_NONBLOCK);
+    if (!file.valid()) return false;
+    PosixAppendFile out(std::move(file), offset);
+    return out.append(std::span<const std::uint8_t>(bytes).subspan(static_cast<std::size_t>(offset))) && out.sync();
+  }
+
   bool remove(const std::string& name) override {
     return plain_name(name) && ::unlinkat(dir_.get(), name.c_str(), 0) == 0 && flush_directory(dir_);
   }

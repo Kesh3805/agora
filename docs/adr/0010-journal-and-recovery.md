@@ -26,6 +26,13 @@ recommendations in section 8 of that document on 2026-12-15.
 Events are released only after the sync that covers them (batch-fsync mode). Any I/O failure, or an exception from the
 engine, stops the writer for good; a failed sync is never retried.
 
+Snapshots follow the design with three simplifications, made while implementing:
+- The manifest holds the four counters and a row total, not a journal position or a state hash. The tail is found by
+  command number, and every record already has a checksum.
+- A snapshot is accepted only if re-encoding what was read gives the same bytes.
+- Recovery replays the whole journal by default. Starting from a snapshot is opt-in, because commands it covers are
+  then not checked against the engine. All chunks must still be present: removing old ones is not supported yet.
+
 ## Alternatives considered
 - *Commands only:* smaller, but a changed engine replays to a different answer without anything noticing.
 - *Discard everything after the first bad record:* simplest, and silently loses acknowledged commands.

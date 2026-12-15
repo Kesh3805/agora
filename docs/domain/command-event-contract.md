@@ -142,5 +142,16 @@ marketable; an FOK is canceled only if acceptable liquidity was insufficient.
 
 ## 9. Durability
 
-V1 processing is **in-memory only**. An event emitted by `Exchange::process` is a *volatile* acknowledgment.
-No durability is promised until the M3 journal exists and defines its persistence boundary.
+`Exchange::process` is in-memory: an event it returns is a *volatile* acknowledgment. `JournaledExchange`
+(ADR-0010) holds events back until they are as safe as the chosen mode promises:
+
+| Mode | Events released | Survive a process crash | Survive power loss |
+|---|---|---|---|
+| Memory | at once | no | no |
+| Buffered | after the OS accepted the write | yes | not promised |
+| BatchFsync | after the sync covering them succeeded | yes | yes, if OS and device honour the flush |
+
+- A command that was journaled but never acknowledged may still be there after recovery. Retrying it with the same
+  client command id gives `DuplicateAck`, not a second execution, within the limits of §3 and §3a.
+- If `process` throws (memory exhausted), the exchange may be half changed and must be discarded.
+  `JournaledExchange` stops itself then, and after any I/O error; reopening recovers from the journal.

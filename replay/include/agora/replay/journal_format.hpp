@@ -70,6 +70,9 @@ struct JournalMeta {
 const char* meta_problem(const JournalMeta& m);
 // Equal bytes exactly when two chunks belong to the same run and setup.
 Bytes encode_meta(const JournalMeta& m);
+// The CONFIG and INSTRUMENT records that start every file. Returns the next
+// record sequence number.
+std::uint64_t append_configuration(const JournalMeta& m, std::uint64_t first_record_seq, Bytes& out);
 
 struct Transaction {
   Seq ingress_seq = 0;
@@ -137,16 +140,20 @@ class JournalEncoder {
   std::uint32_t last_close_crc_ = 0;
 };
 
-// Reads one chunk held in memory. Bytes are untrusted.
+// Reads one chunk, or the records of a snapshot, held in memory. Bytes are
+// untrusted.
 class ChunkReader {
  public:
   explicit ChunkReader(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes), frames_({}, 1) {}
 
   // File header, CONFIG and INSTRUMENT records. Call once, first.
-  [[nodiscard]] ReadStatus open();
+  [[nodiscard]] ReadStatus open(FileKind kind = FileKind::Journal);
   // The next transaction. On any status but Ok, `out` is unspecified and the
   // reader must not be used again; good_end() is where the good data stops.
   [[nodiscard]] ReadStatus next(Transaction& out);
+
+  // The next raw record; snapshot files use this instead of next().
+  [[nodiscard]] ReadStatus frame(Frame& f) noexcept;
 
   const FileHeader& header() const noexcept { return header_; }
   const JournalMeta& meta() const noexcept { return meta_; }
@@ -175,7 +182,6 @@ class ChunkReader {
     good_end_ = kFileHeaderBytes + frames_.position();
     good_record_ = next_record_;
   }
-  ReadStatus frame(Frame& f) noexcept;
   ReadStatus read_txn_part(const Frame& f, std::uint32_t part, Transaction& out);
 
   std::span<const std::uint8_t> bytes_;

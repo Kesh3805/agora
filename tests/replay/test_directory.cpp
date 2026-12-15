@@ -165,6 +165,18 @@ TEST_CASE("directory: truncate shortens, and only shortens") {
   CHECK(read_file(*dir, "a").empty());
 }
 
+TEST_CASE("directory: rewrite keeps the content, from any offset within the file") {
+  const TempDir tmp;
+  const auto dir = open_ok(tmp.path() / "j");
+  write_file(*dir, "a", text("0123456789"));
+  for (const std::uint64_t from : {0u, 4u, 10u}) {
+    CHECK(dir->rewrite("a", from));
+    CHECK(read_file(*dir, "a") == text("0123456789"));
+  }
+  CHECK(!dir->rewrite("a", 11));
+  CHECK(!dir->rewrite("none", 0));
+}
+
 TEST_CASE("directory: a removed name is gone and can be used again") {
   const TempDir tmp;
   const auto dir = open_ok(tmp.path() / "j");

@@ -15,4 +15,4 @@ agora_test(agora_unit_tests unit/test_core.cpp unit/test_book_structures.cpp
 agora_test(agora_oracle_tests oracle/test_equivalence.cpp)
 agora_test(agora_property_tests property/test_properties.cpp)
 agora_test(agora_replay_tests replay/test_journal_format.cpp replay/test_recovery.cpp
-  replay/test_directory.cpp)
+  replay/test_directory.cpp replay/test_snapshot.cpp)

@@ -24,6 +24,8 @@ STATE = "venue/include/agora/venue/exchange_state.hpp"
 VENUE = "venue/include/agora/venue/exchange.hpp"
 JRNL = "replay/src/journal_format.cpp"
 JOURNAL = "replay/src/journal.cpp"
+SNAP = "replay/src/snapshot.cpp"
+JEX = "replay/include/agora/replay/journaled_exchange.hpp"
 REPLAY = "replay/include/agora/replay/replayer.hpp"
 CRC = "core/include/agora/core/crc32c.hpp"
 
@@ -62,10 +64,14 @@ MUTANTS = [
     ("replay-compares-count-only", REPLAY, "canonical::first_divergence(txn.events, got)", "txn.events.size() == got.size() ? -1 : 0"),
     ("writer-acks-without-sync", JOURNAL, "    if (!file_->sync()) return false;\n", ""),
     ("writer-close-before-sync", JOURNAL, "  if (!flush(true)) return false;\n  encoder_", "  if (!flush(false)) return false;\n  encoder_"),
-    ("recover-skips-final-sync", JOURNAL, "if (!f || !f->sync())", "if (!f)"),
+    ("recover-skips-final-sync", JOURNAL, "if (!dir.rewrite(rep.chunk, rep.proven))", "if (const auto f = dir.open_append(rep.chunk); !f || !f->sync())"),
     ("recover-loses-the-tail", JOURNAL, "if (!write_file(dir, name, tail)) return io(\"cannot save the discarded tail\");", ""),
     ("recover-ignores-proof", JOURNAL, "if (later.proof)", "if (later.proof && false)"),
     ("recover-ignores-chunk-chain", JOURNAL, "h.prev_close_crc != prev_crc ||", ""),
+    ("recover-ignores-longer-snapshot", JOURNAL, "snapshots.front() > rep.last_ingress", "false"),
+    ("snapshot-before-journal-sync", JEX, "writer_->commit(true)", "writer_->commit(false)"),
+    ("snapshot-believes-its-name", JEX, "state.next_ingress_seq != covered + 1", "false"),
+    ("snapshot-accepts-noncanonical", SNAP, "if (!std::equal(again.begin(), again.end(), bytes.begin(), bytes.end()))", "if (again.empty())"),
     ("recover-ignores-require", JOURNAL, "if (rep.last_ingress < opt.require_ingress)", "if (false)"),
 ]
 SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests"]

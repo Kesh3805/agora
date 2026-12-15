@@ -39,6 +39,11 @@ class Directory {
   [[nodiscard]] virtual bool publish(const std::string& from, const std::string& to) = 0;
   // Shortens the file and syncs it.
   [[nodiscard]] virtual bool truncate(const std::string& name, std::uint64_t size) = 0;
+  // Writes the bytes from `offset` on again, unchanged, and syncs. After a
+  // failed sync an OS may keep data readable yet consider it written, so that
+  // a later sync succeeds without it. Writing it again makes that sync real.
+  // A crash part way is harmless: old and new bytes are the same.
+  [[nodiscard]] virtual bool rewrite(const std::string& name, std::uint64_t offset) = 0;
   [[nodiscard]] virtual bool remove(const std::string& name) = 0;
 };
 

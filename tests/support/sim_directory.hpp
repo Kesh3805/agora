@@ -4,6 +4,8 @@
 // It models what a real file system promises and no more: synced bytes stay;
 // of the unsynced bytes, any subset of 512-byte sectors may have reached the
 // disk, in any order, and the file length may have grown ahead of the data.
+// After a failed sync, later syncs succeed without writing what that one lost,
+// unless the data is written again (Linux page cache behaviour).
 // A name from create() may or may not survive; publish() makes it durable.
 // It cannot model hardware that lies about a flush.
 
@@ -38,6 +40,7 @@ class SimDirectory : public replay::Directory {
       if (loss == Loss::Power && !f->name_durable && rng.chance(1, 2)) continue;
       auto g = std::make_shared<File>(*f);
       if (loss == Loss::Power) lose_unsynced(*g, rng);
+      if (loss == Loss::Power) g->lost_from = g->lost_to = 0;
       g->synced = loss == Loss::Power ? g->data.size() : f->synced;
       g->name_durable = loss == Loss::Power || f->name_durable;
       d->files_[name] = std::move(g);
@@ -52,7 +55,7 @@ class SimDirectory : public replay::Directory {
   }
   void set_contents(const std::map<std::string, std::vector<std::uint8_t>>& m) {
     files_.clear();
-    for (const auto& [n, b] : m) files_[n] = std::make_shared<File>(File{b, b.size(), true});
+    for (const auto& [n, b] : m) files_[n] = std::make_shared<File>(File{b, b.size(), true, 0, 0});
   }
 
   bool list(std::vector<std::string>& names) override {
@@ -92,8 +95,18 @@ class SimDirectory : public replay::Directory {
           File& f = *files_[name];
           f.data.resize(static_cast<std::size_t>(size));
           f.synced = f.data.size();
+          f.lost_to = std::min(f.lost_to, f.data.size());
         },
         files_.count(name) == 0 || files_[name]->data.size() < size);
+  }
+  bool rewrite(const std::string& name, std::uint64_t offset) override {
+    return !partly(
+        [&] {
+          File& f = *files_[name];
+          f.synced = f.data.size();
+          if (offset <= f.lost_from) f.lost_from = f.lost_to = 0;
+        },
+        files_.count(name) == 0 || files_[name]->data.size() < offset);
   }
   bool remove(const std::string& name) override {
     return !partly([&] { files_.erase(name); }, files_.count(name) == 0);
@@ -104,6 +117,7 @@ class SimDirectory : public replay::Directory {
     std::vector<std::uint8_t> data;
     std::size_t synced = 0;
     bool name_durable = false;
+    std::size_t lost_from = 0, lost_to = 0;  // readable, believed written, not on disk
   };
   class Handle : public replay::AppendFile {
    public:
@@ -118,7 +132,11 @@ class SimDirectory : public replay::Directory {
     }
     bool sync() override {
       const std::uint64_t i = d_.ops++;
-      if (i == d_.fail_at) return false;  // nothing may be assumed flushed
+      if (i == d_.fail_at) {
+        f_->lost_from = f_->synced;
+        f_->lost_to = f_->data.size();
+        return false;
+      }
       if (i == d_.crash_at) {
         if (d_.rng_.chance(1, 2)) f_->synced = f_->data.size();
         throw SimCrash{};
@@ -148,12 +166,14 @@ class SimDirectory : public replay::Directory {
   }
 
   static void lose_unsynced(File& f, Rng& rng) {
+    for (std::size_t i = f.lost_from; i < std::min(f.lost_to, f.data.size()); ++i) f.data[i] = 0;
     const std::size_t tail = f.data.size() - f.synced;
     if (tail == 0) return;
     const std::uint64_t how = rng.below(4);
     if (how == 0) f.data.resize(f.synced);  // nothing arrived
     if (how == 1) return;                   // everything did
-    if (how >= 2) f.data.resize(f.synced + static_cast<std::size_t>(rng.below(tail + 1)));
+    // Half of the torn cases keep the full length: the end arrived, the middle did not.
+    if (how == 2 || rng.chance(1, 2)) f.data.resize(f.synced + static_cast<std::size_t>(rng.below(tail + 1)));
     if (how == 3)  // the length grew, some sectors were never written
       for (std::size_t at = f.synced; at < f.data.size();) {
         const std::size_t end = std::min(f.data.size(), (at / 512 + 1) * 512);

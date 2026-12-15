@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "agora/book/pool_book.hpp"
+#include "agora/core/crc32c.hpp"
 #include "agora/reference/ref_book.hpp"
 #include "agora/replay/journaled_exchange.hpp"
 #include "../framework/test.hpp"
@@ -335,8 +336,9 @@ TEST_CASE("recovery: what recovery kept survives a power loss right after it") {
   Progress all;
   run_all(whole, plan, all);
   for (std::uint64_t at = 0; at < whole.ops; ++at) {
+    for (const bool error : {false, true}) {  // an I/O error instead: a failed sync loses data for good
     SimDirectory d(at + 1);
-    d.crash_at = at;
+    (error ? d.fail_at : d.crash_at) = at;
     Progress p;
     try {
       run_all(d, plan, p);
@@ -354,6 +356,7 @@ TEST_CASE("recovery: what recovery kept survives a power loss right after it") {
              " commands, after a power loss " + std::to_string(r.last_ingress) + " remain");
         return;
       }
+    }
     }
   }
 }
@@ -436,6 +439,50 @@ TEST_CASE("recovery: truncation at every length of the last chunk, and of an ear
     d.set_contents(cut);
     CHECK(recover(d).error == JournalError::Corrupt);
   }
+}
+
+TEST_CASE("recovery: bytes missing from the middle are not an unfinished tail") {
+  const Recorded plan = planned(1, 30, DurabilityMode::BatchFsync);
+  const auto files = finished(plan, false)->contents();
+  const std::string last = files.rbegin()->first;
+  ChunkReader r(files.at(last));
+  REQUIRE(r.open() == ReadStatus::Ok);
+  const std::uint64_t txn = r.good_end();  // the chunk's first transaction
+  for (const std::ptrdiff_t gone : {1, 40, 100}) {
+    auto m = files;
+    Bytes& b = m[last];
+    // Claim the rest of the file, as a record whose end went missing would.
+    const auto at = b.begin() + static_cast<std::ptrdiff_t>(txn + kFrameHeaderBytes);
+    b.erase(at, at + gone);
+    Bytes header(b.begin() + static_cast<std::ptrdiff_t>(txn), at);
+    const std::uint32_t len = static_cast<std::uint32_t>(b.size());
+    for (std::size_t i = 0; i < 4; ++i) header[i] = static_cast<std::uint8_t>(len >> (8 * i));
+    const std::uint32_t crc = crc32c(std::span<const std::uint8_t>(header).first(kFrameHeaderBytes - 4));
+    for (std::size_t i = 0; i < 4; ++i) header[20 + i] = static_cast<std::uint8_t>(crc >> (8 * i));
+    std::copy(header.begin(), header.end(), b.begin() + static_cast<std::ptrdiff_t>(txn));
+    SimDirectory d;
+    d.set_contents(m);
+    // The marks after it no longer sit at the offset they name, so they prove
+    // nothing, but intact records after a cut-off one are no crash either.
+    CHECK(recover(d).error == JournalError::UnprovenDamage);
+    CHECK(d.contents() == m);
+  }
+}
+
+TEST_CASE("recovery: a client cannot forge a proof of durability") {
+  // The 53 bytes of a command can spell a valid CLOSE record.
+  Recorded plan = planned(1, 1, DurabilityMode::BatchFsync);
+  JournalEncoder enc(plan.meta);
+  Bytes b;
+  enc.begin_chunk(b);
+  const std::size_t txn = b.size();
+  REQUIRE(enc.append(plan.txns[0].command, 1, plan.txns[0].events, b));
+  Bytes fake;
+  REQUIRE(append_frame(fake, RecordType::Close, 0, 999, Bytes(16, 0)));
+  std::copy(fake.begin(), fake.end(), b.begin() + static_cast<std::ptrdiff_t>(txn + kFrameHeaderBytes + 24));
+  SimDirectory d;
+  d.set_contents({{chunk_name(1), b}});
+  CHECK(inspect(d).error == JournalError::UnprovenDamage);  // not Corrupt, which has no override
 }
 
 TEST_CASE("recovery: missing, swapped, foreign and repeated pieces are refused") {

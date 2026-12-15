@@ -49,7 +49,6 @@ bool append_frame(std::vector<std::uint8_t>& out, RecordType type, std::uint8_t 
   h.u64(record_seq);
   h.u32(crc32c(body));
   h.u32(crc32c(h.bytes()));
-  out.reserve(out.size() + kFrameHeaderBytes + body.size());
   out.insert(out.end(), h.bytes().begin(), h.bytes().end());
   out.insert(out.end(), body.begin(), body.end());
   return true;

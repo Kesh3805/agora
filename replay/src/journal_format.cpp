@@ -131,6 +131,15 @@ Bytes encode_meta(const JournalMeta& m) {
   return b;
 }
 
+std::uint64_t append_configuration(const JournalMeta& m, std::uint64_t first_record_seq, Bytes& out) {
+  const auto put = [&](RecordType t, const Bytes& body) {
+    if (!append_frame(out, t, 0, first_record_seq++, body)) throw std::logic_error("append_configuration: frame refused");
+  };
+  put(RecordType::Config, config_body(m));
+  for (const InstrumentSpec& s : m.instruments) put(RecordType::Instrument, instrument_body(s));
+  return first_record_seq;
+}
+
 void encode_file_header(const FileHeader& h, Bytes& out) {
   ByteWriter w;
   for (const std::uint8_t c : h.kind == FileKind::Journal ? kJournalMagic : kSnapshotMagic) w.u8(c);
@@ -195,10 +204,10 @@ void JournalEncoder::begin_chunk(Bytes& out) {
   h.first_record_seq = next_record_;
   h.first_ingress_seq = next_ingress_;
   h.prev_close_crc = last_close_crc_;
+  const std::size_t start = out.size();
   encode_file_header(h, out);
-  offset_ = kFileHeaderBytes;
-  put(RecordType::Config, 0, config_body(meta_), out);
-  for (const InstrumentSpec& s : meta_.instruments) put(RecordType::Instrument, 0, instrument_body(s), out);
+  next_record_ = append_configuration(meta_, next_record_, out);
+  offset_ = out.size() - start;
 }
 
 std::uint64_t JournalEncoder::txn_bytes(std::size_t event_count) noexcept {
@@ -272,11 +281,16 @@ ReadStatus ChunkReader::frame(Frame& f) noexcept {
   return fail(ReadStatus::Invalid, "unknown frame status");
 }
 
-ReadStatus ChunkReader::open() {
+ReadStatus ChunkReader::open(FileKind kind) {
   if (const ReadStatus s = decode_file_header(bytes_, header_); s != ReadStatus::Ok) return fail(s, "file header");
-  if (header_.kind != FileKind::Journal) return fail(ReadStatus::Invalid, "not a journal chunk");
-  if (header_.chunk_index == 0 || header_.first_record_seq == 0 || header_.first_ingress_seq == 0)
-    return fail(ReadStatus::Invalid, "zero in file header");
+  if (header_.kind != kind) return fail(ReadStatus::Invalid, "wrong kind of file");
+  if (kind == FileKind::Journal) {
+    if (header_.chunk_index == 0 || header_.first_record_seq == 0 || header_.first_ingress_seq == 0)
+      return fail(ReadStatus::Invalid, "zero in file header");
+  } else if (header_.chunk_index != 0 || header_.first_record_seq != 1 || header_.first_ingress_seq != 0 ||
+             header_.prev_close_crc != 0) {
+    return fail(ReadStatus::Invalid, "journal position in a snapshot header");
+  }
   next_record_ = header_.first_record_seq;
   next_ingress_ = header_.first_ingress_seq;
   if (next_ingress_ == 1) next_event_ = 1;
