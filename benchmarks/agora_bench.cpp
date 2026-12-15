@@ -337,7 +337,7 @@ void apply_pinning(int cpu) {
 #elif defined(__linux__)
   cpu_set_t set;
   CPU_ZERO(&set);
-  CPU_SET(cpu, &set);
+  CPU_SET(static_cast<std::size_t>(cpu), &set);
   const bool aff = sched_setaffinity(0, sizeof set, &set) == 0;
   g_pinning = "cpu " + std::to_string(cpu) + (aff ? "" : " (affinity FAILED)") + ", default priority";
 #else
