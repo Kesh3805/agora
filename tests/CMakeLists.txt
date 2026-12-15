@@ -1,0 +1,12 @@
+add_library(agora_test_main STATIC framework/main.cpp)
+target_include_directories(agora_test_main PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(agora_test_main PRIVATE agora_warnings)
+
+function(agora_test name)
+  add_executable(${name} ${ARGN})
+  target_link_libraries(${name} PRIVATE agora_test_main agora_reference agora_venue agora_core agora_warnings)
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+agora_test(agora_unit_tests unit/test_core.cpp unit/test_reference_matching.cpp)
+agora_test(agora_property_tests property/test_properties.cpp)
