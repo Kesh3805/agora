@@ -378,3 +378,20 @@ Defense questions:
    instead of comparing them?
 4. Why is `StaleClientId` appended to the enum rather than inserted next to `DuplicateConflict`?
 5. Why is Exact still the default? What evidence would justify flipping it, and how?
+
+### 2.10 Follow-up: the cost that two guesses missed
+
+Two plausible stories about the book's hot path were wrong. "It is cache misses" failed a depth sweep: cancel
+cost was flat up to 10,000 orders. "Events are cheap" failed an isolated probe: about 35 ns each, against about
+4 ns written in place. Read `docs/measurement/perf2-emission.md`, then `EventEmitter::append` in `emitter.hpp`.
+
+Three lessons about measuring:
+- *The instrument has a cost.* One clock read was 33-60 ns, a large share of the first per-op breakdown.
+- *An impossible number is a bug in the benchmark.* 0.2 ns for a 128-byte write meant the compiler had deleted it.
+- *Fix the decision rule before the data.* Every median improved, yet only 4 of 10 configurations passed the rule.
+
+Defense questions:
+1. Why does a flat cost from 500 to 10,000 orders argue against cache misses, and what does the rise at 40k show?
+2. Why do paired runs resolve smaller differences than comparing replicate ranges? What can pairing not fix?
+3. With ten configurations at p < 0.05, how many false wins would you expect if nothing had changed?
+4. `append` returns a reference into a vector. When does it become invalid, and why is the emitter still safe?

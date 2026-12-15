@@ -135,6 +135,11 @@ exchange boundary: **1.9× on W1-10k and 1.4× on W1-100k (non-overlapping range
 Whole venue (pool_dense + Sequenced vs reference + Exact): **3.4–11× on W1–W4, all non-overlapping**;
 p99.9 service time 2.4–4.6 µs vs 10–27 µs. pool_hashed vs pool_dense: unresolved (overlapping ranges).
 
+**Performance step 2** (`experiments/runs/20261215T104357Z-perf2-emission/`, 200 paired runs, all valid;
+`docs/measurement/perf2-emission.md`). Events are built in place instead of copied in. pool_dense, paired median
+1.02-1.23x; by the pre-set rule **4 wins, 6 unresolved, 0 losses** over 10 configurations. The ratios to the
+reference above predate this change, which also affects the reference engine; they need re-measuring.
+
 **W0 (M0 control):**
 
 W0 crossing-pairs control, reference engine, run `experiments/runs/20261215T063040Z-w0/`
@@ -176,6 +181,7 @@ x86-64); see A3.
 ## 7. Next step
 
 Done: `pool_hashed` measured; idempotency overhead measured, then removed by opt-in Sequenced mode
-(ADR-0009). Next candidates, each to be measured before changing: event size (≈130 B per event) and
-emission cost at the book boundary; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec,
+(ADR-0009). Event emission made in-place (perf step 2). Next candidates, each to be measured
+before changing: id map cost (about 41 ns per find + erase + insert in isolation); re-measure all engines
+against the reference; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec,
 journal, replay).

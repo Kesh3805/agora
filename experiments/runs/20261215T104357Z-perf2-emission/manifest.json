@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "run_id": "20261215T104357Z-perf2-emission",
+  "design": "paired, random order within pair",
+  "started_utc": "2026-12-15T10:43:57.327727+00:00",
+  "finished_utc": "2026-12-15T10:52:16.471514+00:00",
+  "pairs": 10,
+  "order_seed": 20261216,
+  "workload_seed": 1001,
+  "pin_cpu": 2,
+  "before_revision": "bce7af7",
+  "after_revision": "7999dd66a14a522c52d29b98a787bd20c831b822",
+  "after_source_tree_sha256": "a07935c72e0d3578c5ce4fce82d6bc4635a93dc7a79e45ab62375db5171923e8",
+  "binary_sha256": {
+    "before": "d52b835ebd7874cca07e5b3654d02b550a58eda220f667eea0d63fb2db7114e4",
+    "after": "016bbd6206555e2fd0a38c21288f9c9a9d863ecaf389a4a29cf4d08b6c05a33e"
+  },
+  "build": {
+    "type": "Release",
+    "compiler": "GNU 16.2.0",
+    "flags": "-O3 -DNDEBUG"
+  },
+  "cpu": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+  "os": "Windows-11-10.0.22631-SP0",
+  "machine_dedicated": false,
+  "failures": []
+}
