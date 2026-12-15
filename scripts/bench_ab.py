@@ -42,6 +42,7 @@ def main() -> int:
     ap.add_argument("--before", required=True)
     ap.add_argument("--after", required=True)
     ap.add_argument("--before-rev", required=True)
+    ap.add_argument("--after-rev", help="revision of --after if it is not this checkout (e.g. an A/A control)")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--pairs", type=int, default=10)
     ap.add_argument("--pin", type=int, default=2)
@@ -58,7 +59,7 @@ def main() -> int:
     started = dt.datetime.now(dt.timezone.utc)
     run_dir = ROOT / "experiments" / "runs" / (started.strftime("%Y%m%dT%H%M%SZ") + f"-{args.tag}")
     (run_dir / "raw").mkdir(parents=True)
-    revision, tree = git_revision(), source_tree_hash()
+    revision, tree = (args.after_rev, None) if args.after_rev else (git_revision(), source_tree_hash())
 
     rng = random.Random(args.order_seed)
     ratios: dict[tuple, list] = {c: [] for c in configs}
