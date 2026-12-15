@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_DIRS = ["core", "reference", "venue", "benchmarks", "tests", "tools", "CMakeLists.txt", "CMakePresets.json"]
+SOURCE_DIRS = ["core", "reference", "venue", "book", "benchmarks", "tests", "tools", "scripts", "CMakeLists.txt", "CMakePresets.json"]
 
 
 def source_tree_hash() -> str:
@@ -38,7 +38,7 @@ def source_tree_hash() -> str:
         if p.is_file():
             files.append(p)
         elif p.is_dir():
-            files.extend(f for f in p.rglob("*") if f.is_file() and f.suffix in {".hpp", ".cpp", ".txt", ".json"})
+            files.extend(f for f in p.rglob("*") if f.is_file() and f.suffix in {".hpp", ".cpp", ".inc", ".txt", ".json", ".py"})
     for f in sorted(files, key=lambda x: x.relative_to(ROOT).as_posix()):
         h.update(f.relative_to(ROOT).as_posix().encode())
         h.update(b"\0")
