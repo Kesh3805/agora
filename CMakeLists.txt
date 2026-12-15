@@ -48,6 +48,13 @@ string(TOUPPER "${CMAKE_BUILD_TYPE}" AGORA_BUILD_TYPE_UPPER)
 set(AGORA_EFFECTIVE_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${AGORA_BUILD_TYPE_UPPER}}")
 string(STRIP "${AGORA_EFFECTIVE_FLAGS}" AGORA_EFFECTIVE_FLAGS)
 
+# MinGW: link the GCC runtime statically. Otherwise each executable loads
+# whichever libstdc++-6.dll comes first on PATH (e.g. Git's older copy), which
+# fails with 0xC0000139 (entry point not found) or, worse, silently mixes ABIs.
+if(MINGW)
+  add_link_options(-static-libgcc -static-libstdc++ -static)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(reference)
 add_subdirectory(venue)
