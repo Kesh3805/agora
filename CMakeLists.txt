@@ -51,6 +51,7 @@ string(STRIP "${AGORA_EFFECTIVE_FLAGS}" AGORA_EFFECTIVE_FLAGS)
 add_subdirectory(core)
 add_subdirectory(reference)
 add_subdirectory(venue)
+add_subdirectory(book)
 add_subdirectory(tools)
 
 if(AGORA_BUILD_TESTS)
