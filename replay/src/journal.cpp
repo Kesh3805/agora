@@ -151,7 +151,7 @@ bool JournalWriter::finish_chunk() {
 // An exception (memory exhausted) can leave a record half encoded, so it stops
 // the writer like an I/O error does.
 template <class Step>
-JournalError JournalWriter::guarded(Step step) noexcept {
+JournalError JournalWriter::guarded(Step step) {
   if (stopped_) return JournalError::Stopped;
   try {
     const JournalError e = step();

@@ -71,7 +71,7 @@ class JournalWriter {
     return e;
   }
   template <class Step>
-  JournalError guarded(Step step) noexcept;
+  JournalError guarded(Step step);
   bool flush(bool sync);
   bool finish_chunk();
   bool start_chunk();
