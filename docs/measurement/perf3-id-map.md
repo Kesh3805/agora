@@ -55,5 +55,6 @@ Bold: meets the rule.
 ## Limits
 - "Half" was chosen after the quarter-full result was known; its two comparisons are new runs.
 - One machine, one engine, throughput only.
-- The raw files are still on the benchmark machine, not in this repository. Until they are added, this table cannot
-  be checked independently.
+- Raw files in `experiments/runs/`: `20261215T114324Z-linux-aa` (control), `20261215T114838Z-perf3-id-map` (quarter /
+  before), `20261215T120502Z-perf3-room2` (half / before), `20261215T120915Z-perf3-room2-vs-room4` (half / quarter).
+  "Room=2" is half full and "Room=4" a quarter; the half-full binary was `f26255c` with that one constant changed.

@@ -27,4 +27,4 @@ Batches of 1 and 16 were stopped after 2,000 syncs, so they cover less of the wo
   command per sync gives about 6,500 per second.
 - A larger batch makes a command wait longer for its acknowledgement. This test does not measure that wait.
 - The default of 256 stays; nothing here argues against it.
-- The raw file is on the benchmark machine, not in this repository yet.
+- Raw file: `experiments/runs/20261215-linux-journal/raw.csv`.

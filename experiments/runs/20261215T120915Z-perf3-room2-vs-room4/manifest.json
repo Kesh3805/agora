@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "run_id": "20261215T120915Z-perf3-room2-vs-room4",
+  "design": "paired, random order within pair",
+  "started_utc": "2026-12-15T12:09:15.283984+00:00",
+  "finished_utc": "2026-12-15T12:13:56.859867+00:00",
+  "pairs": 10,
+  "order_seed": 20261216,
+  "workload_seed": 1001,
+  "pin_cpu": 2,
+  "before_revision": "f26255c",
+  "after_revision": "f26255c+Room=2",
+  "after_source_tree_sha256": null,
+  "binary_sha256": {
+    "before": "6bcb134b64375319434aad13efc735a230fa761760060786f72c3fa38cc63455",
+    "after": "fddbf3d2a3617328c51b2aae745cd4f945592a73b70c0166ca80d9fd9e4ea2ef"
+  },
+  "build": {
+    "type": "Release",
+    "compiler": "GNU 14.2.0",
+    "flags": "-O3 -DNDEBUG"
+  },
+  "cpu": "AMD EPYC",
+  "os": "Linux-6.18.60-instabox-x86_64-with-glibc2.41",
+  "machine_dedicated": false,
+  "failures": []
+}

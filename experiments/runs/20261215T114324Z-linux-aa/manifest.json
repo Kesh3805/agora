@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "run_id": "20261215T114324Z-linux-aa",
+  "design": "paired, random order within pair",
+  "started_utc": "2026-12-15T11:43:24.220207+00:00",
+  "finished_utc": "2026-12-15T11:48:38.331432+00:00",
+  "pairs": 10,
+  "order_seed": 20261216,
+  "workload_seed": 1001,
+  "pin_cpu": 2,
+  "before_revision": "6b5532f",
+  "after_revision": "6b5532f",
+  "after_source_tree_sha256": null,
+  "binary_sha256": {
+    "before": "3b81dffeca88e20bfb7a69e74e9197905d5d05439d3ca8b6bb3df29c0ac7ed40",
+    "after": "3b81dffeca88e20bfb7a69e74e9197905d5d05439d3ca8b6bb3df29c0ac7ed40"
+  },
+  "build": {
+    "type": "Release",
+    "compiler": "GNU 14.2.0",
+    "flags": "-O3 -DNDEBUG"
+  },
+  "cpu": "AMD EPYC",
+  "os": "Linux-6.18.60-instabox-x86_64-with-glibc2.41",
+  "machine_dedicated": false,
+  "failures": []
+}

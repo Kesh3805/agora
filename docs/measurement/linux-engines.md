@@ -8,6 +8,7 @@ replicates. Higher is better. "Ratio" is `pool_dense` median / `ref` median.
 
 | Workload | ref | pool_sparse | pool_dense | Ratio |
 |---|---|---|---|---|
+| w0 | 16.43 [15.98-16.51] | 20.84 [20.56-21.36] | 19.92 [19.23-19.98] | 1.2 |
 | w1-10k | 3.31 [3.23-3.33] | 9.15 [9.12-9.23] | 13.53 [13.51-13.55] | 4.1 |
 | w1-100k | 1.01 [0.65-1.20] | 6.58 [5.29-6.60] | 9.91 [6.88-10.38] | 9.8 |
 | w2-100k | 0.89 [0.66-1.06] | 0.19 [0.19-0.20] | 4.06 [3.17-4.24] | 4.6 |
@@ -25,8 +26,13 @@ replicates. Higher is better. "Ratio" is `pool_dense` median / `ref` median.
 | w3-10k | 1.80 [1.74-1.86] | 3.66 [3.56-3.98] | 4.44 [4.03-4.63] | 2.5 |
 | w4-10k | 1.88 [1.80-1.98] | 3.45 [3.12-3.70] | 3.76 [3.45-3.91] | 2.0 |
 
-- On W1 to W4 the ranges of `pool_dense` and `ref` do not overlap. On w0 they do: no difference is shown.
+- On W1 to W4 the ranges of `pool_dense` and `ref` do not overlap. On w0 they overlap for the whole exchange: no
+  difference is shown there.
 - `pool_sparse` is still slower than the reference on W2 (many price levels), as on Windows.
 - Sequenced mode, `pool_hashed` and latency were not part of this run.
 - Do not compare with the Windows tables: other machine, other compiler.
-- Read from the summary on the benchmark machine. The raw files are not in this repository yet.
+- Raw files: `experiments/runs/20261215T122207Z-linux-engines-final/`. An earlier run with the rejected id map is
+  kept as `20261215T115409Z-linux-engines/`. Both manifests mark the revision "dirty" because untracked result
+  folders were present; the tracked source was unchanged.
+- The manifests contain fixed notes written for the Windows laptop
+  ("interactive workstation", "HIGH_PRIORITY_CLASS"); they do not apply to this machine.

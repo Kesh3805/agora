@@ -178,7 +178,7 @@ reference above predate this change, which also affects the reference engine.
 
 **All engines re-measured on Linux** ([linux-engines](docs/measurement/linux-engines.md), 5 replicates): `pool_dense`
 runs at 3.2-9.8x the reference for the book and 2.0-4.7x for the whole exchange with Exact idempotency on W1-W4,
-non-overlapping ranges. On W0 no difference is shown.
+non-overlapping ranges. On W0 it is 1.2x for the book and no different for the exchange.
 
 **Durability** ([m3-durability](docs/measurement/m3-durability.md)): journaling without sync runs at about a sixth of
 in-memory speed; with one sync per 256 commands at about a tenth.
@@ -222,7 +222,7 @@ x86-64); see A3.
 | A11 | M2 (unpinned) worst service times per configuration: 4.9–1,343 ms ref, 0.45–626 ms pool_sparse, 1.6–93 ms pool_dense. In the pinned perf1 run, 49 of 54 configurations stay below 4 ms | Hypothesised OS preemption; not verified | Measure with ETW/perf on a quiet host |
 
 | A12 | Known limits of recovery, from an independent review: a file can ask for very large allocations (dedup table, books) before it is rejected; whole chunks are read into memory; a directory-entry sync that failed and then succeeds is trusted; Windows documents no way to sync a directory; a tail cut exactly between records is not reported; faults during recovery after a failed sync, and during writes after a resume, are only partly tested; old chunks cannot be removed yet | Trusted local files only; supply `require_ingress` where acknowledgements are tracked | Before any multi-user use |
-| A13 | Raw files of the Linux benchmark runs are only on the rented machine | perf3, linux-engines and m3-durability tables cannot be checked from the repo | Copy them in, or re-run |
+| A13 | ~~Raw Linux benchmark files only on the rented machine~~ **Resolved 2026-12-15:** in `experiments/runs/`, checked against every published table | - | - |
 
 ## 7. Next step
 
