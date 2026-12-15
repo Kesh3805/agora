@@ -68,6 +68,8 @@ struct JournalMeta {
 };
 // Nullptr if a journal can be created with this meta, else the reason.
 const char* meta_problem(const JournalMeta& m);
+// Equal bytes exactly when two chunks belong to the same run and setup.
+Bytes encode_meta(const JournalMeta& m);
 
 struct Transaction {
   Seq ingress_seq = 0;
@@ -119,6 +121,7 @@ class JournalEncoder {
     std::uint64_t next_record_seq;
     Seq next_ingress;
     Seq next_event;
+    std::uint32_t prev_close_crc;  // used if the next step is begin_chunk()
   };
   void resume(const Resume& r) noexcept;
 
@@ -147,6 +150,8 @@ class ChunkReader {
 
   const FileHeader& header() const noexcept { return header_; }
   const JournalMeta& meta() const noexcept { return meta_; }
+  // Where the record that could not be read starts (after CutOff or Damaged).
+  std::uint64_t failed_at() const noexcept { return kFileHeaderBytes + frames_.position(); }
   // End of the last complete transaction, mark or CLOSE.
   std::uint64_t good_end() const noexcept { return good_end_; }
   // Offset before which the file itself proves the data was synced.
@@ -154,6 +159,7 @@ class ChunkReader {
   bool closed() const noexcept { return closed_; }
   std::uint32_t close_crc() const noexcept { return close_crc_; }
   std::uint64_t next_record_seq() const noexcept { return next_record_; }
+  std::uint64_t good_record_seq() const noexcept { return good_record_; }  // next_record_seq() at good_end()
   Seq next_ingress() const noexcept { return next_ingress_; }
   Seq next_event() const noexcept { return next_event_; }  // 0 until known
   // For a later chunk: event numbers continue from the previous one.
@@ -165,6 +171,10 @@ class ChunkReader {
     detail_ = why;
     return s;
   }
+  void accept_position() noexcept {
+    good_end_ = kFileHeaderBytes + frames_.position();
+    good_record_ = next_record_;
+  }
   ReadStatus frame(Frame& f) noexcept;
   ReadStatus read_txn_part(const Frame& f, std::uint32_t part, Transaction& out);
 
@@ -175,6 +185,7 @@ class ChunkReader {
   std::uint64_t good_end_ = 0;
   std::uint64_t proven_end_ = 0;
   std::uint64_t next_record_ = 1;
+  std::uint64_t good_record_ = 1;
   Seq next_ingress_ = 1;
   Seq next_event_ = 0;
   bool closed_ = false;

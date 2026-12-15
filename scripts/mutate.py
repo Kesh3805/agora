@@ -23,6 +23,7 @@ FRAME = "replay/src/frame.cpp"
 STATE = "venue/include/agora/venue/exchange_state.hpp"
 VENUE = "venue/include/agora/venue/exchange.hpp"
 JRNL = "replay/src/journal_format.cpp"
+JOURNAL = "replay/src/journal.cpp"
 REPLAY = "replay/include/agora/replay/replayer.hpp"
 CRC = "core/include/agora/core/crc32c.hpp"
 
@@ -53,12 +54,19 @@ MUTANTS = [
     ("restore-forgets-exec-id", VENUE, "    next_exec_id_ = s.next_exec_id;\n", ""),
     ("restore-forgets-session", VENUE, "      v.session = in.session;\n", ""),
     ("restore-forgets-idempotency", VENUE, "      restore_dedup(s.idempotency);\n", "      dedup_entries_.clear();\n"),
-    ("export-ring-wrong-phase", VENUE, "const std::size_t slot = src.base + (oldest + k) % w;", "const std::size_t slot = src.base + k;"),
+    ("export-ring-wrong-phase", VENUE, "const std::size_t slot = src.base + (oldest + k) % w;", "const std::size_t slot = src.base + (oldest * 0 + k) % w;"),
     ("journal-drops-last-flag", JRNL, "events.empty() ? kFlagLast : std::uint8_t{0}", "std::uint8_t{0}"),
     ("journal-cut-txn-is-clean", JRNL, 'if (s == ReadStatus::End && part > 0) return fail(ReadStatus::CutOff, "transaction without its last part");', ""),
     ("journal-ignores-ingress-gap", JRNL, 'if (ingress != next_ingress_) return fail(ReadStatus::Invalid, "command sequence gap or repeat");', ""),
     ("journal-mark-covers-itself", JRNL, "      proven_end_ = offset;", "      proven_end_ = kFileHeaderBytes + frames_.position();"),
     ("replay-compares-count-only", REPLAY, "canonical::first_divergence(txn.events, got)", "txn.events.size() == got.size() ? -1 : 0"),
+    ("writer-acks-without-sync", JOURNAL, "    if (!file_->sync()) return false;\n", ""),
+    ("writer-close-before-sync", JOURNAL, "  if (!flush(true)) return false;\n  encoder_", "  if (!flush(false)) return false;\n  encoder_"),
+    ("recover-skips-final-sync", JOURNAL, "if (!f || !f->sync())", "if (!f)"),
+    ("recover-loses-the-tail", JOURNAL, "if (!write_file(dir, name, tail)) return io(\"cannot save the discarded tail\");", ""),
+    ("recover-ignores-proof", JOURNAL, "if (later.proof)", "if (later.proof && false)"),
+    ("recover-ignores-chunk-chain", JOURNAL, "h.prev_close_crc != prev_crc ||", ""),
+    ("recover-ignores-require", JOURNAL, "if (rep.last_ingress < opt.require_ingress)", "if (false)"),
 ]
 SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests"]
 

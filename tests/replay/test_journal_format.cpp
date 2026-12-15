@@ -218,6 +218,29 @@ TEST_CASE("journal: well-checksummed nonsense is Invalid, never a cut or damage"
   CHECK(status(kFileHeaderBytes, 12, {0xFF, 0xFF, 0xFF, 0xFF}) == ReadStatus::Invalid);
 }
 
+TEST_CASE("journal: a missing command is noticed even when everything after it agrees") {
+  // Forging one field, as above, also breaks the events' own copy of the
+  // number. Here command 2 is absent and command 3 is consistent in itself.
+  JournalEncoder enc(testing::meta_for(RunSpec{}));
+  Bytes b;
+  enc.begin_chunk(b);
+  const Command c = Command::cancel(1, 2, 3, 4);
+  REQUIRE(enc.append(c, 1, fake_events(1, 1, 1), b));
+  ChunkReader r(b);
+  REQUIRE(r.open() == ReadStatus::Ok);
+  Transaction t;
+  REQUIRE(r.next(t) == ReadStatus::Ok);
+  for (const Seq next : {Seq{2}, Seq{3}}) {
+    Bytes x = b;
+    JournalEncoder later(testing::meta_for(RunSpec{}));
+    later.resume({1, b.size(), r.next_record_seq(), next, 2, 0});
+    REQUIRE(later.append(c, next, fake_events(1, next, 2), x));
+    const Scan s = scan(x);
+    CHECK(s.status == (next == 2 ? ReadStatus::End : ReadStatus::Invalid));
+    CHECK_EQ(s.txns, next == 2 ? 2u : 1u);
+  }
+}
+
 TEST_CASE("journal: file header versions and kinds") {
   const FileHeader h{FileKind::Journal, {1, 2, 3}, 4, 5, 6, 7, 8};
   Bytes b;

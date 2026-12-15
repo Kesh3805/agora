@@ -117,6 +117,20 @@ const char* meta_problem(const JournalMeta& m) {
   return nullptr;
 }
 
+Bytes encode_meta(const JournalMeta& m) {
+  Bytes b(m.run_id.begin(), m.run_id.end());
+  ByteWriter w;
+  w.u32(m.venue_id);
+  b.insert(b.end(), w.bytes().begin(), w.bytes().end());
+  const Bytes c = config_body(m);
+  b.insert(b.end(), c.begin(), c.end());
+  for (const InstrumentSpec& s : m.instruments) {
+    const Bytes i = instrument_body(s);
+    b.insert(b.end(), i.begin(), i.end());
+  }
+  return b;
+}
+
 void encode_file_header(const FileHeader& h, Bytes& out) {
   ByteWriter w;
   for (const std::uint8_t c : h.kind == FileKind::Journal ? kJournalMagic : kSnapshotMagic) w.u8(c);
@@ -238,6 +252,7 @@ void JournalEncoder::resume(const Resume& r) noexcept {
   next_record_ = r.next_record_seq;
   next_ingress_ = r.next_ingress;
   next_event_ = r.next_event;
+  last_close_crc_ = r.prev_close_crc;
 }
 
 // ---- reader ----------------------------------------------------------------
@@ -307,7 +322,7 @@ ReadStatus ChunkReader::open() {
   }
   if (const char* p = meta_problem(m)) return fail(ReadStatus::Invalid, p);
   meta_ = std::move(m);
-  good_end_ = kFileHeaderBytes + frames_.position();
+  accept_position();
   return ReadStatus::Ok;
 }
 
@@ -352,7 +367,7 @@ ReadStatus ChunkReader::next(Transaction& out) {
       ++part;
       if (f.flags != kFlagLast) continue;
       out.ingress_seq = next_ingress_++;
-      good_end_ = kFileHeaderBytes + frames_.position();
+      accept_position();
       return ReadStatus::Ok;
     }
     if (part > 0) return fail(ReadStatus::Invalid, "record inside a transaction");
@@ -378,7 +393,7 @@ ReadStatus ChunkReader::next(Transaction& out) {
     } else {
       return fail(ReadStatus::Invalid, "record type not allowed here");
     }
-    good_end_ = kFileHeaderBytes + frames_.position();
+    accept_position();
   }
 }
 
