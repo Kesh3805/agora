@@ -1,0 +1,2 @@
+add_executable(agora_trace agora_trace.cpp)
+target_link_libraries(agora_trace PRIVATE agora_reference agora_venue agora_core agora_warnings)
