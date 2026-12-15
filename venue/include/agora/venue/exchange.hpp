@@ -270,6 +270,9 @@ class Exchange {
 
   static ExchangeConfig check_config(const ExchangeConfig& c) {
     constexpr std::size_t kU32 = std::numeric_limits<std::uint32_t>::max();
+    // Id 0 means "no order": an order with id 0 could never be canceled.
+    if (c.first_order_id == kNoOrder)
+      throw std::invalid_argument("ExchangeConfig::first_order_id must not be 0 (kNoOrder)");
     if (c.idempotency == IdempotencyMode::Exact) {
       if (c.dedup_capacity == 0 || c.dedup_capacity >= kU32)
         throw std::invalid_argument("ExchangeConfig::dedup_capacity must be in [1, 2^32 - 1)");

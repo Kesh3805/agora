@@ -112,6 +112,18 @@ TEST_CASE("sequenced: invalid configurations are refused at construction") {
   }
 }
 
+TEST_CASE("exchange: first_order_id 0 is refused, because id 0 means no order") {
+  ExchangeConfig c;
+  c.first_order_id = 0;
+  bool threw = false;
+  try {
+    Exchange<reference::RefBook> ex(c);
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  CHECK(threw);
+}
+
 // ---- model-based property test ---------------------------------------------
 
 namespace {

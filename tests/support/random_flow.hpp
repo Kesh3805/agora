@@ -22,6 +22,8 @@ struct FlowConfig {
   std::vector<InstrumentId> instruments{1, 2};
   Price mid = 1000;
   SourceId sources = 4;
+  Price price_scale = 1;  // spreads prices over price_scale times as many ticks
+  Qty qty_scale = 1;
 };
 
 class RandomFlow {
@@ -103,7 +105,7 @@ class RandomFlow {
   }
   Price pick_price(Side side) {
     // Buys mostly below mid, sells mostly above, with overlap so crosses happen.
-    const Price off = rng_.between(-2, 6);
+    const Price off = rng_.between(-2 * cfg_.price_scale, 6 * cfg_.price_scale);
     return side == Side::Buy ? cfg_.mid - off : cfg_.mid + off;
   }
   // NOTE: every random draw is a separate statement. C++ leaves the order in
@@ -114,14 +116,14 @@ class RandomFlow {
     const SourceId src = pick_source();
     const Side s = pick_side();
     const Price px = pick_price(s);
-    const Qty qty = rng_.between(1, 20);
+    const Qty qty = rng_.between(1, 20) * cfg_.qty_scale;
     return Command::limit(inst, src, 0, s, px, qty, tif);
   }
   Command new_market() {
     const InstrumentId inst = pick_instrument();
     const SourceId src = pick_source();
     const Side s = pick_side();
-    const Qty qty = rng_.between(1, 30);
+    const Qty qty = rng_.between(1, 30) * cfg_.qty_scale;
     return Command::market(inst, src, 0, s, qty);
   }
   Command cancel() {
@@ -140,7 +142,7 @@ class RandomFlow {
     const auto& [id, info] = live_[rng_.below(live_.size())];
     const SourceId src = rng_.chance(1, 20) ? info.source % cfg_.sources + 1 : info.source;
     const Price px = pick_price(info.side);
-    const Qty qty = rng_.between(1, 20);
+    const Qty qty = rng_.between(1, 20) * cfg_.qty_scale;
     return Command::replace(info.instrument, src, 0, id, px, qty);
   }
   Command malformed() {

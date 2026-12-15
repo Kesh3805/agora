@@ -17,11 +17,18 @@
 using namespace agora;
 using namespace agora::book;
 
-TEST_CASE("fixed_hash_map: random insert/erase/find agrees with std::unordered_map") {
+namespace {
+struct ZeroMarker {  // reserves value 0 as "empty slot"
+  static constexpr std::uint64_t marker() noexcept { return 0; }
+  static constexpr bool is(const std::uint64_t& v) noexcept { return v == 0; }
+};
+
+template <class Map>
+void check_against_model() {
   for (std::uint64_t seed : {1ull, 2ull, 3ull}) {
     Rng rng(seed);
     const std::size_t cap = 1 + rng.below(300);
-    FixedHashMap<std::uint64_t, std::uint64_t, Mix64> m(cap);
+    Map m(cap);
     std::unordered_map<std::uint64_t, std::uint64_t> model;
     // Small key space forces collisions, clusters and wrap-around probing.
     const std::uint64_t keys = cap * 2 + 5;
@@ -29,7 +36,7 @@ TEST_CASE("fixed_hash_map: random insert/erase/find agrees with std::unordered_m
       const std::uint64_t k = 1 + rng.below(keys);
       switch (rng.below(3)) {
         case 0: {
-          const std::uint64_t v = rng.next_u64();
+          const std::uint64_t v = rng.next_u64() | 1;
           const bool expect = model.size() < cap && model.count(k) == 0;
           const bool got = m.insert(k, v);
           if (got != expect) FAIL("insert result differs");
@@ -58,6 +65,37 @@ TEST_CASE("fixed_hash_map: random insert/erase/find agrees with std::unordered_m
       if (model.at(k) != v) FAIL("for_each value differs");
     });
     CHECK_EQ(visited, model.size());
+  }
+}
+}  // namespace
+
+TEST_CASE("fixed_hash_map: random insert/erase/find agrees with std::unordered_map") {
+  check_against_model<FixedHashMap<std::uint64_t, std::uint64_t, Mix64>>();
+}
+
+TEST_CASE("fixed_hash_map: marker slots and a roomier table agree with the same model") {
+  check_against_model<FixedHashMap<std::uint64_t, std::uint64_t, Mix64, ZeroMarker, 4>>();
+  check_against_model<FixedHashMap<std::uint64_t, std::uint64_t, Mix64, ZeroMarker>>();
+}
+
+TEST_CASE("fixed_hash_map: the marker value is refused without side effects") {
+  FixedHashMap<std::uint64_t, std::uint64_t, Mix64, ZeroMarker> m(4);
+  CHECK(!m.insert(1, 0));
+  CHECK(m.find(1) == nullptr);
+  CHECK_EQ(m.size(), 0u);
+  CHECK(m.insert(1, 5) && m.erase(1) && m.insert(1, 6));
+  CHECK_EQ(*m.find(1), 6u);
+}
+
+TEST_CASE("order id map: surviving ids in an arithmetic progression do not cluster") {
+  static_assert(sizeof(Handle) == 8);
+  const std::size_t n = 8192;
+  // Fibonacci hashing needs thousands of probes for some of these strides.
+  for (std::uint64_t stride : {1ull, 2ull, 8ull, 64ull, 987ull, 4181ull, 11584ull, 15456ull, 17711ull, 28657ull, 32768ull}) {
+    OrderIdMap m(n);
+    for (std::uint64_t i = 1; i <= n; ++i)
+      if (!m.insert(i * stride, Handle{static_cast<std::uint32_t>(i), 1})) FAIL("insert refused");
+    if (m.longest_probe() > 64) FAIL("stride " + std::to_string(stride) + ": longest probe " + std::to_string(m.longest_probe()));
   }
 }
 

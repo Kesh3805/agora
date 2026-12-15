@@ -13,6 +13,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <sstream>
 
@@ -38,16 +39,40 @@ std::uint64_t env_or(const char* name, std::uint64_t def) {
   return (v && *v) ? std::strtoull(v, nullptr, 10) : def;
 }
 
+// Where prices sit inside the band decides which bitmap words and summary
+// levels a book uses. Mids are placed just past 64^1..64^3 offsets so flow
+// crosses word and summary boundaries; price_scale sets how many levels exist.
+struct Profile {
+  const char* name;
+  Price min_price, max_price, mid, price_scale;
+  Qty max_order_qty, qty_scale;
+};
+constexpr Profile kProfiles[] = {
+    {"one word", 0, 0, 1000, 1, 0, 1},  // 0 = keep the test instrument's own bounds
+    {"word edge", 1, 100'000, 1025, 4, 0, 1},
+    {"summary edge", 1, 100'000, 4097, 60, 0, 1},
+    {"negative band", -5'000, 5'000, -8, 100, 0, 1},
+    {"wide band, large quantities", 1, 1 << 21, 262'145, 3'000, 1'000'000'000'000, 30'000'000'000},
+};
+const Profile& profile_for_seed(std::uint64_t seed) { return kProfiles[seed % std::size(kProfiles)]; }
+
 // Varies capacity (pool exhaustion / slot reuse) and band width (dense
 // bitmap sizes, band edges) across seeds.
 std::vector<InstrumentSpec> specs_for_seed(std::uint64_t seed) {
   std::vector<InstrumentSpec> specs;
   for (InstrumentId id : {InstrumentId{1}, InstrumentId{2}}) {
     InstrumentSpec s = make_test_instrument(id, seed % 4 == 0 ? 8 : (seed % 4 == 1 ? 64 : 4096));
+    const Profile& p = profile_for_seed(seed);
+    if (p.min_price != 0) {
+      s.min_price = p.min_price;
+      s.max_price = p.max_price;
+    }
+    s.market_collar_ticks *= p.price_scale;
+    if (p.max_order_qty != 0) s.max_order_qty = p.max_order_qty;
     if (seed % 3 == 0) {  // narrow band: prices near mid hit both band edges
-      s.min_price = 995;
-      s.max_price = 1004;
-      s.market_collar_ticks = 3;
+      s.min_price = p.mid - 5 * p.price_scale;
+      s.max_price = p.mid + 4 * p.price_scale;
+      s.market_collar_ticks = 3 * p.price_scale;
     }
     specs.push_back(s);
   }
@@ -57,6 +82,7 @@ std::vector<InstrumentSpec> specs_for_seed(std::uint64_t seed) {
 ExchangeConfig config_for_seed(std::uint64_t seed) {
   ExchangeConfig c;
   if (seed % 7 == 0) c.dedup_capacity = 1500;
+  if (seed % 4 == 3) c.idempotency = IdempotencyMode::Sequenced;  // pool books under both modes
   return c;
 }
 
@@ -134,7 +160,8 @@ std::optional<std::string> check(std::uint64_t seed, const std::vector<Command>&
 // The generator observes the REFERENCE engine's events only.
 std::vector<Command> generate(std::uint64_t seed, std::size_t n) {
   Harness<Ref> h(specs_for_seed(seed), config_for_seed(seed));
-  RandomFlow flow(FlowConfig{seed, {1, 2}, 1000, 4});
+  const Profile& p = profile_for_seed(seed);
+  RandomFlow flow(FlowConfig{seed, {1, 2}, p.mid, 4, p.price_scale, p.qty_scale});
   std::vector<Command> cmds;
   for (std::size_t i = 0; i < n; ++i) {
     cmds.push_back(flow.next());
@@ -179,6 +206,7 @@ TEST_CASE("equivalence: pool_sparse, pool_dense and pool_hashed match the refere
   const std::uint64_t seeds = env_or("AGORA_EQ_SEEDS", 64);
   const std::size_t n = env_or("AGORA_EQ_COMMANDS", 4000);
   std::uint64_t events = 0, trades = 0, commands = 0;
+  std::uint64_t trades_by_profile[std::size(kProfiles)] = {};
   for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
     const auto cmds = generate(seed, n);
     if (auto err = check(seed, cmds)) {
@@ -193,11 +221,17 @@ TEST_CASE("equivalence: pool_sparse, pool_dense and pool_hashed match the refere
     for (const Event& e : h.all) {
       ++events;
       trades += e.type == EventType::TradeExecuted;
+      trades_by_profile[seed % std::size(kProfiles)] += e.type == EventType::TradeExecuted;
     }
   }
   std::printf("  equivalence: %llu seeds, %llu commands, %llu events (%llu trades) identical across 4 engines\n",
               static_cast<unsigned long long>(seeds), static_cast<unsigned long long>(commands),
               static_cast<unsigned long long>(events), static_cast<unsigned long long>(trades));
+  // A profile that never trades would prove little while looking covered.
+  for (std::size_t i = 0; i < std::size(kProfiles); ++i) {
+    std::printf("    %-28s %llu trades\n", kProfiles[i].name, static_cast<unsigned long long>(trades_by_profile[i]));
+    if (seeds >= std::size(kProfiles) && n >= 1000) CHECK(trades_by_profile[i] > 0);
+  }
 }
 
 TEST_CASE("equivalence: golden stream hash is identical for every engine") {

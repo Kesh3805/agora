@@ -1,0 +1,36 @@
+# Build and test on hosted runners. Benchmarks do NOT run here: shared runners
+# give timings that are not fit to publish.
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cxx: g++-14, preset: debug }
+          - { cxx: g++-14, preset: release }
+          - { cxx: g++-14, preset: asan }
+          - { cxx: clang++-18, preset: debug }
+          - { cxx: clang++-18, preset: asan }
+    name: ${{ matrix.cxx }} ${{ matrix.preset }}
+    env:
+      CXX: ${{ matrix.cxx }}
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build ${{ startsWith(matrix.cxx, 'g++') && 'g++-14' || 'clang-18' }}
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }} --verbose
