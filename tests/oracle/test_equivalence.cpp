@@ -29,6 +29,7 @@ using agora::testing::RandomFlow;
 using Ref = reference::RefBook;
 using Sparse = book::PoolSparseBook;
 using Dense = book::PoolDenseBook;
+using Hashed = book::PoolHashedBook;
 
 namespace {
 
@@ -63,10 +64,12 @@ struct Engines {
   explicit Engines(std::uint64_t seed)
       : ref(specs_for_seed(seed), config_for_seed(seed)),
         sparse(specs_for_seed(seed), config_for_seed(seed)),
-        dense(specs_for_seed(seed), config_for_seed(seed)) {}
+        dense(specs_for_seed(seed), config_for_seed(seed)),
+        hashed(specs_for_seed(seed), config_for_seed(seed)) {}
   Harness<Ref> ref;
   Harness<Sparse> sparse;
   Harness<Dense> dense;
+  Harness<Hashed> hashed;
 };
 
 template <class H>
@@ -104,12 +107,15 @@ std::optional<std::string> check(std::uint64_t seed, const std::vector<Command>&
       e.ref.run(cmds[i]);
       e.sparse.run(cmds[i]);
       e.dense.run(cmds[i]);
+      e.hashed.run(cmds[i]);
       const std::string at = "command " + std::to_string(i) + ": ";
       if (auto d = compare_step("pool_sparse", e.ref, e.sparse)) return at + *d;
       if (auto d = compare_step("pool_dense", e.ref, e.dense)) return at + *d;
+      if (auto d = compare_step("pool_hashed", e.ref, e.hashed)) return at + *d;
       if (i % snap_every == 0) {
         if (auto d = compare_snapshots("pool_sparse", e.ref, e.sparse)) return at + *d;
         if (auto d = compare_snapshots("pool_dense", e.ref, e.dense)) return at + *d;
+        if (auto d = compare_snapshots("pool_hashed", e.ref, e.hashed)) return at + *d;
       }
     }
   } catch (const std::exception& ex) {
@@ -117,9 +123,11 @@ std::optional<std::string> check(std::uint64_t seed, const std::vector<Command>&
   }
   if (auto d = compare_snapshots("pool_sparse", e.ref, e.sparse)) return "final: " + *d;
   if (auto d = compare_snapshots("pool_dense", e.ref, e.dense)) return "final: " + *d;
+  if (auto d = compare_snapshots("pool_hashed", e.ref, e.hashed)) return "final: " + *d;
   if (!e.ref.verify()) return "reference final verification:\n" + e.ref.diagnostics();
   if (!e.sparse.verify()) return "pool_sparse final verification:\n" + e.sparse.diagnostics();
   if (!e.dense.verify()) return "pool_dense final verification:\n" + e.dense.diagnostics();
+  if (!e.hashed.verify()) return "pool_hashed final verification:\n" + e.hashed.diagnostics();
   return std::nullopt;
 }
 
@@ -167,7 +175,7 @@ std::string dump(const std::vector<Command>& cmds) {
 
 }  // namespace
 
-TEST_CASE("equivalence: pool_sparse and pool_dense match the reference event-for-event") {
+TEST_CASE("equivalence: pool_sparse, pool_dense and pool_hashed match the reference event-for-event") {
   const std::uint64_t seeds = env_or("AGORA_EQ_SEEDS", 64);
   const std::size_t n = env_or("AGORA_EQ_COMMANDS", 4000);
   std::uint64_t events = 0, trades = 0, commands = 0;
@@ -187,7 +195,7 @@ TEST_CASE("equivalence: pool_sparse and pool_dense match the reference event-for
       trades += e.type == EventType::TradeExecuted;
     }
   }
-  std::printf("  equivalence: %llu seeds, %llu commands, %llu events (%llu trades) identical across 3 engines\n",
+  std::printf("  equivalence: %llu seeds, %llu commands, %llu events (%llu trades) identical across 4 engines\n",
               static_cast<unsigned long long>(seeds), static_cast<unsigned long long>(commands),
               static_cast<unsigned long long>(events), static_cast<unsigned long long>(trades));
 }
@@ -199,10 +207,13 @@ TEST_CASE("equivalence: golden stream hash is identical for every engine") {
     e.ref.run(c);
     e.sparse.run(c);
     e.dense.run(c);
+    e.hashed.run(c);
   }
   const auto h_ref = canonical::hash_events(e.ref.all);
   CHECK_EQ(h_ref, canonical::hash_events(e.sparse.all));
   CHECK_EQ(h_ref, canonical::hash_events(e.dense.all));
   CHECK_EQ(canonical::first_divergence(e.ref.all, e.sparse.all), -1);
   CHECK_EQ(canonical::first_divergence(e.ref.all, e.dense.all), -1);
+  CHECK_EQ(h_ref, canonical::hash_events(e.hashed.all));
+  CHECK_EQ(canonical::first_divergence(e.ref.all, e.hashed.all), -1);
 }

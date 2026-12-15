@@ -12,6 +12,7 @@
 // Memory (S = sizeof(Level) = 24 bytes, B = band width in ticks, C = capacity):
 //   DenseLevels : B * S  + bitmap ~B/8 bytes    (independent of occupancy)
 //   SparseLevels: C * (S + 16) + C * 4 bytes    (independent of band width)
+//   HashedLevels: C * (S + 4) + hash ~C * 32 + bitmap ~B/8 bytes
 
 #include <algorithm>
 #include <cstdint>
@@ -21,6 +22,7 @@
 
 #include "agora/book/hier_bitmap.hpp"
 #include "agora/book/order_pool.hpp"
+#include "agora/core/fixed_hash_map.hpp"
 #include "agora/core/instrument.hpp"
 
 namespace agora::book {
@@ -168,6 +170,97 @@ class SparseLevels {
   Side side_;
   std::vector<Level> pool_;
   std::vector<Entry> sorted_;
+  std::vector<std::uint32_t> free_;
+};
+
+// ---------------------------------------------------------------------------
+// Hashed: occupancy bitmap over the whole band (1 bit/tick) for best/next
+// price, plus an open-addressing map price -> Level slot in a fixed pool.
+// Combines Dense's O(log64 B) ordering with Sparse's capacity-bounded Level
+// storage: a 4M-tick band costs ~0.5 MB of bitmap per side instead of 96 MiB
+// of Levels, and no operation shifts memory.
+// ---------------------------------------------------------------------------
+class HashedLevels {
+ public:
+  // 2^28 ticks -> 32 MiB of bitmap per side; wider bands are refused.
+  static constexpr std::uint64_t kMaxTicks = std::uint64_t{1} << 28;
+
+  static SpecError supports(const InstrumentSpec& s) noexcept {
+    const auto width = static_cast<std::uint64_t>(s.max_price - s.min_price) + 1u;
+    return width <= kMaxTicks ? SpecError::None : SpecError::UnsupportedByBook;
+  }
+
+  HashedLevels(const InstrumentSpec& s, Side side)
+      : min_(s.min_price),
+        side_(side),
+        occupied_(static_cast<std::size_t>(s.max_price - s.min_price) + 1),
+        index_(s.max_resting_orders),
+        pool_(s.max_resting_orders) {
+    free_.reserve(s.max_resting_orders);
+    for (std::uint32_t i = s.max_resting_orders; i-- > 0;) free_.push_back(i);
+  }
+
+  std::size_t memory_bytes() const noexcept {
+    return occupied_.memory_bytes() + index_.memory_bytes() + pool_.size() * sizeof(Level) +
+           free_.capacity() * sizeof(std::uint32_t);
+  }
+
+  Level* find(Price p) noexcept {
+    const std::uint32_t* i = index_.find(offset(p));
+    return i ? &pool_[*i] : nullptr;
+  }
+  const Level* find(Price p) const noexcept {
+    const std::uint32_t* i = index_.find(offset(p));
+    return i ? &pool_[*i] : nullptr;
+  }
+
+  Level& get_or_create(Price p) {
+    const std::uint64_t off = offset(p);
+    if (const std::uint32_t* i = index_.find(off)) return pool_[*i];
+    if (free_.empty()) throw std::logic_error("HashedLevels: level pool exhausted (capacity invariant broken)");
+    const std::uint32_t idx = free_.back();
+    free_.pop_back();
+    if (!index_.insert(off, idx)) throw std::logic_error("HashedLevels: index refused insert");
+    pool_[idx] = Level{};
+    occupied_.set(static_cast<std::size_t>(off));
+    return pool_[idx];
+  }
+
+  void remove(Price p) {
+    const std::uint64_t off = offset(p);
+    const std::uint32_t* i = index_.find(off);
+    if (!i) throw std::logic_error("HashedLevels::remove: no such level");
+    free_.push_back(*i);
+    index_.erase(off);
+    occupied_.clear(static_cast<std::size_t>(off));
+  }
+
+  std::optional<Price> best() const {
+    const std::size_t i = side_ == Side::Buy ? occupied_.find_last() : occupied_.find_first();
+    if (i == HierBitmap::npos) return std::nullopt;
+    return price_at(i);
+  }
+
+  template <class F>
+  void for_each_from_best(F&& f) const {
+    if (side_ == Side::Buy) {
+      for (std::size_t i = occupied_.find_last(); i != HierBitmap::npos; i = i == 0 ? HierBitmap::npos : occupied_.prev(i - 1))
+        if (!f(price_at(i), *find(price_at(i)))) return;
+    } else {
+      for (std::size_t i = occupied_.find_first(); i != HierBitmap::npos; i = occupied_.next(i + 1))
+        if (!f(price_at(i), *find(price_at(i)))) return;
+    }
+  }
+
+ private:
+  std::uint64_t offset(Price p) const noexcept { return static_cast<std::uint64_t>(p - min_); }
+  Price price_at(std::size_t i) const noexcept { return min_ + static_cast<Price>(i); }
+
+  Price min_;
+  Side side_;
+  HierBitmap occupied_;
+  FixedHashMap<std::uint64_t, std::uint32_t, Mix64> index_;
+  std::vector<Level> pool_;
   std::vector<std::uint32_t> free_;
 };
 

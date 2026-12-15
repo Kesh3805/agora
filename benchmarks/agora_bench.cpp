@@ -82,7 +82,7 @@ struct Args {
 };
 
 [[noreturn]] void usage(const char* msg) {
-  std::fprintf(stderr, "agora_bench: %s\nusage: agora_bench --workload W --engine ref|pool_sparse|pool_dense "
+  std::fprintf(stderr, "agora_bench: %s\nusage: agora_bench --workload W --engine ref|pool_sparse|pool_dense|pool_hashed "
                        "--boundary book|exchange --mode throughput|latency [--seed N]\n", msg);
   std::exit(2);
 }
@@ -100,7 +100,8 @@ Args parse(int argc, char** argv) {
   }
   if (a.boundary != "book" && a.boundary != "exchange") usage("bad --boundary");
   if (a.mode != "throughput" && a.mode != "latency") usage("bad --mode");
-  if (a.engine != "ref" && a.engine != "pool_sparse" && a.engine != "pool_dense") usage("bad --engine");
+  if (a.engine != "ref" && a.engine != "pool_sparse" && a.engine != "pool_dense" && a.engine != "pool_hashed")
+    usage("bad --engine");
   return a;
 }
 
@@ -296,6 +297,7 @@ template <template <class> class Driver>
 int dispatch_engine(const Args& a, const Workload& w) {
   if (a.engine == "ref") return run<Driver, reference::RefBook>(a, w);
   if (a.engine == "pool_sparse") return run<Driver, book::PoolSparseBook>(a, w);
+  if (a.engine == "pool_hashed") return run<Driver, book::PoolHashedBook>(a, w);
   return run<Driver, book::PoolDenseBook>(a, w);
 }
 

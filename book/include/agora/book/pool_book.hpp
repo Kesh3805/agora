@@ -286,7 +286,9 @@ class PoolBook {
 
 using PoolSparseBook = PoolBook<SparseLevels>;
 using PoolDenseBook = PoolBook<DenseLevels>;
+using PoolHashedBook = PoolBook<HashedLevels>;
 static_assert(OrderBook<PoolSparseBook>);
+static_assert(OrderBook<PoolHashedBook>);
 static_assert(OrderBook<PoolDenseBook>);
 
 }  // namespace agora::book

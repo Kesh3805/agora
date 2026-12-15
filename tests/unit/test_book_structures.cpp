@@ -163,3 +163,15 @@ TEST_CASE("pool_book: dense index refuses bands wider than its memory budget") {
   CHECK(ex.add_instrument(s) == SpecError::UnsupportedByBook);
   CHECK(ex.book(1) == nullptr);
 }
+
+TEST_CASE("pool_book: hashed index accepts wide bands that dense refuses, up to its own limit") {
+  InstrumentSpec s = make_test_instrument(1);
+  s.min_price = -2'000'000;
+  s.max_price = 2'000'000;  // 4M ticks, includes negative prices
+  CHECK(PoolDenseBook::supports(s) == SpecError::None);
+  s.max_price = static_cast<Price>(HashedLevels::kMaxTicks) - 2'000'001;  // exactly kMaxTicks wide
+  CHECK(PoolDenseBook::supports(s) == SpecError::UnsupportedByBook);
+  CHECK(PoolHashedBook::supports(s) == SpecError::None);
+  s.max_price += 1;
+  CHECK(PoolHashedBook::supports(s) == SpecError::UnsupportedByBook);
+}
