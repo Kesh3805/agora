@@ -24,7 +24,7 @@ using agora::testing::RunSpec;
 using agora::testing::SimCrash;
 using agora::testing::SimDirectory;
 using Loss = SimDirectory::Loss;
-using Book = book::PoolDenseBook;
+using Book = book::PoolSparseBook;  // small: the tests below build thousands of exchanges
 using Journaled = JournaledExchange<Book>;
 
 namespace {
@@ -364,13 +364,14 @@ TEST_CASE("recovery: corruption matrix, one damaged bit in every byte of every c
     const auto base = finished(plan, close);
     const auto files = base->contents();
     const std::string last = files.rbegin()->first;
-    // In the open chunk, everything before the last mark is proven durable.
+    // In the last chunk, a mark or CLOSE proves everything before it.
     ChunkReader r(files.at(last));
     REQUIRE(r.open() == ReadStatus::Ok);
     Transaction t;
     while (r.next(t) == ReadStatus::Ok) {
     }
-    const std::uint64_t proven = r.proven_end();
+    const std::uint64_t close_bytes = kFrameHeaderBytes + 16;
+    const std::uint64_t proven = close ? files.at(last).size() - close_bytes : r.proven_end();
     std::map<JournalError, std::uint64_t> seen;
     Rng rng(9);
     for (const auto& [name, bytes] : files)
@@ -380,9 +381,9 @@ TEST_CASE("recovery: corruption matrix, one damaged bit in every byte of every c
         SimDirectory d;
         d.set_contents(bad);
         const RecoverReport rep = recover(d);
-        // A mark proves what is before it. Damage to the mark itself loses the
-        // proof, and is then only unproven.
-        const bool must_be_corrupt = close || name != last || at < proven;
+        // Damage to the proving record itself destroys the proof: still
+        // refused, but as unproven.
+        const bool must_be_corrupt = name != last || at < proven;
         const JournalError want = must_be_corrupt ? JournalError::Corrupt : JournalError::UnprovenDamage;
         if (rep.error != want || d.contents() != bad) {
           FAIL(name + " byte " + std::to_string(at) + (close ? " (closed)" : " (open)") + ": got " +
@@ -394,7 +395,7 @@ TEST_CASE("recovery: corruption matrix, one damaged bit in every byte of every c
     std::printf("  corruption matrix, last chunk %s: %llu Corrupt, %llu UnprovenDamage, 0 accepted\n",
                 close ? "closed" : "open", static_cast<unsigned long long>(seen[JournalError::Corrupt]),
                 static_cast<unsigned long long>(seen[JournalError::UnprovenDamage]));
-    CHECK(close || seen[JournalError::UnprovenDamage] > 0);
+    CHECK(seen[JournalError::UnprovenDamage] > 0);
   }
 }
 
