@@ -19,6 +19,7 @@ namespace agora::reference {
 
 class RefBook {
  public:
+  static SpecError supports(const InstrumentSpec&) noexcept { return SpecError::None; }
   explicit RefBook(const InstrumentSpec& spec);
 
   std::size_t resting_count() const noexcept { return index_.size(); }

@@ -10,12 +10,13 @@
 #include <limits>
 #include <map>
 #include <optional>
-#include <unordered_map>
+#include <stdexcept>
 #include <vector>
 
 #include "agora/core/checked.hpp"
 #include "agora/core/command.hpp"
 #include "agora/core/emitter.hpp"
+#include "agora/core/fixed_hash_map.hpp"
 #include "agora/core/instrument.hpp"
 #include "agora/venue/order_book.hpp"
 
@@ -23,7 +24,8 @@ namespace agora {
 
 struct ExchangeConfig {
   // Maximum distinct (source, client_cmd_id) keys remembered for idempotency.
-  std::size_t dedup_capacity = std::size_t{1} << 20;
+  // Storage is reserved up front (no allocation per command); must be < 2^32.
+  std::size_t dedup_capacity = std::size_t{1} << 16;
   // First venue order id; tests set it near the maximum to exercise exhaustion.
   OrderId first_order_id = 1;
 };
@@ -33,10 +35,14 @@ class Exchange {
  public:
   static constexpr OrderId kOrderIdLimit = std::numeric_limits<OrderId>::max();  // never issued
 
-  explicit Exchange(ExchangeConfig cfg = {}) : cfg_(cfg), next_order_id_(cfg.first_order_id) {}
+  explicit Exchange(ExchangeConfig cfg = {})
+      : cfg_(cfg), dedup_(check_dedup_capacity(cfg.dedup_capacity)), next_order_id_(cfg.first_order_id) {
+    dedup_entries_.reserve(cfg.dedup_capacity);
+  }
 
   SpecError add_instrument(const InstrumentSpec& spec) {
     if (const SpecError e = validate(spec); e != SpecError::None) return e;
+    if (const SpecError e = Book::supports(spec); e != SpecError::None) return e;
     if (venues_.count(spec.id) != 0) return SpecError::DuplicateInstrument;
     venues_.try_emplace(spec.id, spec);
     return SpecError::None;
@@ -51,18 +57,20 @@ class Exchange {
     // 1. Idempotency. Every command that reaches the venue consumes its
     //    (source, client_cmd_id), whatever its outcome.
     const DedupKey key{cmd.source, cmd.client_cmd_id};
-    if (auto it = dedup_.find(key); it != dedup_.end()) {
-      if (same_payload(it->second.cmd, cmd))
-        em.duplicate_ack(it->second.ingress_seq);
+    if (const std::uint32_t* idx = dedup_.find(key)) {
+      const DedupEntry& prior = dedup_entries_[*idx];
+      if (same_payload(prior.cmd, cmd))
+        em.duplicate_ack(prior.ingress_seq);
       else
         em.rejected(RejectReason::DuplicateConflict, target);
       return;
     }
-    if (dedup_.size() >= cfg_.dedup_capacity) {
+    if (dedup_entries_.size() >= cfg_.dedup_capacity) {
       em.rejected(RejectReason::DedupCapacityExhausted, target);  // not recorded
       return;
     }
-    dedup_.emplace(key, DedupEntry{cmd, ingress});
+    dedup_.insert(key, static_cast<std::uint32_t>(dedup_entries_.size()));
+    dedup_entries_.push_back(DedupEntry{cmd, ingress});
 
     // 2. Command type and instrument.
     if (!is_valid(cmd.type)) {
@@ -99,7 +107,7 @@ class Exchange {
   }
   Seq commands_processed() const noexcept { return next_ingress_ - 1; }
   Seq events_emitted() const noexcept { return next_event_seq_ - 1; }
-  std::size_t dedup_size() const noexcept { return dedup_.size(); }
+  std::size_t dedup_size() const noexcept { return dedup_entries_.size(); }
 
  private:
   struct Venue {
@@ -125,6 +133,12 @@ class Exchange {
     Command cmd;
     Seq ingress_seq;
   };
+
+  static std::size_t check_dedup_capacity(std::size_t n) {
+    if (n == 0 || n >= std::numeric_limits<std::uint32_t>::max())
+      throw std::invalid_argument("ExchangeConfig::dedup_capacity must be in [1, 2^32 - 1)");
+    return n;
+  }
 
   bool price_in_bounds(const Venue& v, Price p) const noexcept {
     return p >= v.spec.min_price && p <= v.spec.max_price;
@@ -198,7 +212,8 @@ class Exchange {
 
   ExchangeConfig cfg_;
   std::map<InstrumentId, Venue> venues_;
-  std::unordered_map<DedupKey, DedupEntry, DedupKeyHash> dedup_;
+  FixedHashMap<DedupKey, std::uint32_t, DedupKeyHash> dedup_;  // key -> index into dedup_entries_
+  std::vector<DedupEntry> dedup_entries_;                       // reserved; append-only
   Seq next_ingress_{1};
   Seq next_event_seq_{1};
   ExecId next_exec_id_{1};

@@ -35,7 +35,9 @@ struct OrderView {
 template <class B>
 concept OrderBook = std::constructible_from<B, const InstrumentSpec&> &&
     requires(B& b, const B& cb, EventEmitter& em, OrderId id, OrderId id2, SourceId src, Side side, Price px,
-             Qty qty, TimeInForce tif, CancelReason why) {
+             Qty qty, TimeInForce tif, CancelReason why, const InstrumentSpec& spec) {
+  // Whether this variant can represent a (valid) instrument; checked at registration.
+  { B::supports(spec) } -> std::same_as<SpecError>;
   { cb.resting_count() } -> std::convertible_to<std::size_t>;
   { cb.best_bid() } -> std::same_as<std::optional<Price>>;
   { cb.best_ask() } -> std::same_as<std::optional<Price>>;

@@ -39,6 +39,7 @@ enum class SpecError : std::uint8_t {
   NotionalOverflow,   // |price| * max_order_qty does not fit int64
   AggregateOverflow,  // max_resting_orders * max_order_qty does not fit int64
   DuplicateInstrument,
+  UnsupportedByBook,  // valid spec, but the selected book variant cannot hold it (e.g. dense band too wide)
 };
 
 std::string_view to_string(SpecError e) noexcept;

@@ -17,6 +17,7 @@ std::string_view to_string(SpecError e) noexcept {
     case SpecError::NotionalOverflow: return "NotionalOverflow";
     case SpecError::AggregateOverflow: return "AggregateOverflow";
     case SpecError::DuplicateInstrument: return "DuplicateInstrument";
+    case SpecError::UnsupportedByBook: return "UnsupportedByBook";
   }
   return "?SpecError";
 }
