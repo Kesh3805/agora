@@ -50,6 +50,7 @@ def main() -> int:
     ap.add_argument("--order-seed", type=int, default=20261215)
     ap.add_argument("--out", default="experiments/runs")
     ap.add_argument("--tag", default="m2")
+    ap.add_argument("--pin", type=int, default=-1, help="pin each benchmark process to this CPU, high priority")
     args = ap.parse_args()
 
     exe = ROOT / args.build / "benchmarks" / ("agora_bench.exe" if sys.platform == "win32" else "agora_bench")
@@ -76,7 +77,7 @@ def main() -> int:
         for c in order:
             w, e, b, m = c
             cmd = [str(exe), "--workload", w, "--engine", e, "--boundary", b, "--mode", m,
-                   "--seed", str(args.workload_seed)]
+                   "--seed", str(args.workload_seed), "--pin", str(args.pin)]
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
             name = f"{w}-{e}-{b}-{m}-r{rep}.json"
             (run_dir / "raw" / name).write_text(proc.stdout, encoding="utf-8")
@@ -113,8 +114,8 @@ def main() -> int:
             "logical_cpus": os.cpu_count(),
             "os": platform.platform(),
             "python": platform.python_version(),
-            "cpu_pinning": "none",
-            "priority": "default",
+            "cpu_pinning": first["pinning"] if first and "pinning" in first else "none",
+            "priority": "HIGH_PRIORITY_CLASS (Windows) per process" if args.pin >= 0 else "default",
             "turbo_power_plan": "not controlled / not recorded",
             "machine_dedicated": False,
             "notes": "Interactive workstation; other processes running. Exploratory evidence only.",

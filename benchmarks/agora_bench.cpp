@@ -20,6 +20,15 @@
 //   exchange — Exchange::process (idempotency, validation, ids, book) + consumption.
 // Neither includes I/O, persistence, network or strategy.
 
+#if defined(_WIN32)
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#elif defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -75,15 +84,20 @@ using namespace agora::bench;
 using Clock = std::chrono::steady_clock;
 
 namespace {
+std::string g_pinning = "none";
+}
+
+namespace {
 
 struct Args {
   std::string workload = "w1-10k", engine = "pool_sparse", boundary = "book", mode = "throughput";
   std::uint64_t seed = 1001;
+  int pin = -1;  // CPU to pin the process to (-1: no pinning)
 };
 
 [[noreturn]] void usage(const char* msg) {
   std::fprintf(stderr, "agora_bench: %s\nusage: agora_bench --workload W --engine ref|pool_sparse|pool_dense|pool_hashed "
-                       "--boundary book|exchange --mode throughput|latency [--seed N]\n", msg);
+                       "--boundary book|exchange|exchange-seq --mode throughput|latency [--seed N] [--pin CPU]\n", msg);
   std::exit(2);
 }
 
@@ -96,9 +110,10 @@ Args parse(int argc, char** argv) {
     else if (k == "--boundary") a.boundary = v;
     else if (k == "--mode") a.mode = v;
     else if (k == "--seed") a.seed = std::strtoull(v.c_str(), nullptr, 10);
+    else if (k == "--pin") a.pin = std::atoi(v.c_str());
     else usage(("unknown argument " + k).c_str());
   }
-  if (a.boundary != "book" && a.boundary != "exchange") usage("bad --boundary");
+  if (a.boundary != "book" && a.boundary != "exchange" && a.boundary != "exchange-seq") usage("bad --boundary");
   if (a.mode != "throughput" && a.mode != "latency") usage("bad --mode");
   if (a.engine != "ref" && a.engine != "pool_sparse" && a.engine != "pool_dense" && a.engine != "pool_hashed")
     usage("bad --engine");
@@ -288,6 +303,9 @@ int run(const Args& a, const Workload& w) {
               u(expected.snapshot_hash));
   std::printf("\"equivalent_to_reference\":%s,\"invariants\":\"%s\",\"valid\":%s,", equivalent ? "true" : "false",
               inv.empty() ? "ok" : inv.c_str(), valid ? "true" : "false");
+  std::printf("\"idempotency\":\"%s\",\"pinning\":\"%s\",",
+              a.boundary == "book" ? "n/a" : (w.cfg.idempotency == IdempotencyMode::Sequenced ? "sequenced" : "exact"),
+              g_pinning.c_str());
   std::printf("\"build\":{\"type\":\"%s\",\"compiler\":\"%s %s\",\"flags\":\"%s\"}}\n", AGORA_BUILD_TYPE, AGORA_COMPILER_ID,
               AGORA_COMPILER_VERSION, AGORA_CXX_FLAGS);
   return valid ? 0 : 1;
@@ -303,11 +321,43 @@ int dispatch_engine(const Args& a, const Workload& w) {
 
 }  // namespace
 
+// Pins the process to one CPU and raises its priority, when asked. Applies to
+// this benchmark process only; no system setting is changed. The outcome
+// (including failure) is recorded in the result.
+void apply_pinning(int cpu) {
+  if (cpu < 0) {
+    g_pinning = "none";
+    return;
+  }
+#if defined(_WIN32)
+  const bool aff = SetProcessAffinityMask(GetCurrentProcess(), DWORD_PTR{1} << cpu) != 0;
+  const bool pri = SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) != 0;
+  g_pinning = "cpu " + std::to_string(cpu) + (aff ? "" : " (affinity FAILED)") +
+              (pri ? ", HIGH_PRIORITY_CLASS" : ", priority FAILED");
+#elif defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  CPU_SET(cpu, &set);
+  const bool aff = sched_setaffinity(0, sizeof set, &set) == 0;
+  g_pinning = "cpu " + std::to_string(cpu) + (aff ? "" : " (affinity FAILED)") + ", default priority";
+#else
+  g_pinning = "requested cpu " + std::to_string(cpu) + " (unsupported platform; not pinned)";
+#endif
+}
+
 int main(int argc, char** argv) {
   const Args a = parse(argc, argv);
   const auto defs = all_workloads();
   auto it = std::find_if(defs.begin(), defs.end(), [&](const WorkloadDef& d) { return d.name == a.workload; });
   if (it == defs.end()) usage("unknown --workload (w0, w1-10k, w1-100k, w2-100k, w3-10k, w4-10k)");
-  const Workload w = Generator(*it, a.seed).build();
+  apply_pinning(a.pin);
+  Workload w = Generator(*it, a.seed).build();
+  if (a.boundary == "exchange-seq") {
+    // Same commands; Sequenced idempotency (ADR-0009). Workload ids increase
+    // per source and contain no retries, so events equal Exact mode's.
+    w.cfg.idempotency = IdempotencyMode::Sequenced;
+    w.cfg.max_sources = 64;
+    w.cfg.retry_window = 1024;
+  }
   return a.boundary == "book" ? dispatch_engine<BookDriver>(a, w) : dispatch_engine<ExchangeDriver>(a, w);
 }
