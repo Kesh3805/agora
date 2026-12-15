@@ -1,0 +1,8 @@
+build/
+out/
+*.agora
+__pycache__/
+.venv/
+node_modules/
+# Large datasets never go in git (PRD FR-FEED-04). Keep small authorized fixtures only.
+data/
