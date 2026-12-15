@@ -38,6 +38,10 @@ struct Command {
   // SetSession
   SessionState session{};
 
+  // Every field, including ones the type does not use. For "is this the same
+  // request", use same_payload().
+  bool operator==(const Command&) const = default;
+
   static Command limit(InstrumentId inst, SourceId src, ClientCmdId cid, Side side, Price px, Qty qty,
                        TimeInForce tif = TimeInForce::GTC, LogicalTimeNs t = 0) noexcept;
   static Command market(InstrumentId inst, SourceId src, ClientCmdId cid, Side side, Qty qty,

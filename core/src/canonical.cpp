@@ -2,6 +2,86 @@
 
 namespace agora::canonical {
 
+void encode(const Command& c, ByteWriter& w) {
+  w.u8(static_cast<std::uint8_t>(c.type));
+  w.u32(c.instrument);
+  w.u32(c.source);
+  w.u64(c.client_cmd_id);
+  w.i64(c.time);
+  w.u8(static_cast<std::uint8_t>(c.side));
+  w.u8(static_cast<std::uint8_t>(c.order_type));
+  w.u8(static_cast<std::uint8_t>(c.tif));
+  w.i64(c.price);
+  w.i64(c.qty);
+  w.u64(c.order_id);
+  w.u8(static_cast<std::uint8_t>(c.session));
+}
+
+bool decode(ByteReader& r, Command& out) {
+  Command c;
+  std::uint8_t type = 0, side = 0, order_type = 0, tif = 0, session = 0;
+  if (!(r.u8(type) && r.u32(c.instrument) && r.u32(c.source) && r.u64(c.client_cmd_id) && r.i64(c.time) &&
+        r.u8(side) && r.u8(order_type) && r.u8(tif) && r.i64(c.price) && r.i64(c.qty) && r.u64(c.order_id) &&
+        r.u8(session)))
+    return false;
+  c.type = static_cast<CommandType>(type);
+  c.side = static_cast<Side>(side);
+  c.order_type = static_cast<OrderType>(order_type);
+  c.tif = static_cast<TimeInForce>(tif);
+  c.session = static_cast<SessionState>(session);
+  out = c;
+  return true;
+}
+
+namespace {
+bool emittable(const Event& e) noexcept {
+  bool has_side = true;
+  std::uint16_t lo = 0, hi = 0;  // allowed range of `reason`
+  switch (e.type) {
+    case EventType::OrderAccepted:
+    case EventType::OrderRested:
+    case EventType::TradeExecuted:
+    case EventType::OrderFilled:
+    case EventType::OrderReplaced: break;
+    case EventType::OrderCanceled:
+      lo = static_cast<std::uint16_t>(CancelReason::UserRequested);
+      hi = static_cast<std::uint16_t>(CancelReason::SessionEnd);
+      break;
+    case EventType::OrderRejected:
+      has_side = false;
+      lo = static_cast<std::uint16_t>(RejectReason::InvalidCommandType);
+      hi = static_cast<std::uint16_t>(RejectReason::StaleClientId);
+      break;
+    case EventType::SessionChanged:
+      has_side = false;
+      lo = static_cast<std::uint16_t>(SessionState::Closed);
+      hi = static_cast<std::uint16_t>(SessionState::Continuous);
+      break;
+    case EventType::DuplicateAck: has_side = false; break;
+    default: return false;
+  }
+  const bool side_ok = has_side ? is_valid(e.side) : e.side == Side{};
+  const bool tif_ok = e.type == EventType::OrderAccepted ? is_valid(e.tif) : e.tif == TimeInForce{};
+  return side_ok && tif_ok && e.reason >= lo && e.reason <= hi;
+}
+}  // namespace
+
+bool decode(ByteReader& r, Event& out) {
+  Event e;
+  std::uint8_t type = 0, side = 0, tif = 0;
+  if (!(r.u64(e.event_seq) && r.u64(e.ingress_seq) && r.i64(e.time) && r.u32(e.instrument) && r.u32(e.source) &&
+        r.u64(e.client_cmd_id) && r.u8(type) && r.u64(e.order_id) && r.u64(e.other_order_id) && r.u64(e.exec_id) &&
+        r.u32(e.other_source) && r.u8(side) && r.u8(tif) && r.i64(e.price) && r.i64(e.qty) && r.i64(e.qty2) &&
+        r.i64(e.qty3) && r.u16(e.reason) && r.u64(e.ref_seq)))
+    return false;
+  e.type = static_cast<EventType>(type);
+  e.side = static_cast<Side>(side);
+  e.tif = static_cast<TimeInForce>(tif);
+  if (!emittable(e)) return false;
+  out = e;
+  return true;
+}
+
 void encode(const Event& e, ByteWriter& w) {
   w.u64(e.event_seq);
   w.u64(e.ingress_seq);

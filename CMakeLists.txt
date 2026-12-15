@@ -59,6 +59,7 @@ add_subdirectory(core)
 add_subdirectory(reference)
 add_subdirectory(venue)
 add_subdirectory(book)
+add_subdirectory(replay)
 add_subdirectory(tools)
 
 if(AGORA_BUILD_TESTS)
