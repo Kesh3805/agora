@@ -59,7 +59,7 @@ class Exchange {
     const DedupKey key{cmd.source, cmd.client_cmd_id};
     if (const std::uint32_t* idx = dedup_.find(key)) {
       const DedupEntry& prior = dedup_entries_[*idx];
-      if (same_payload(prior.cmd, cmd))
+      if (same_payload(prior.command(cmd.source, cmd.client_cmd_id), cmd))
         em.duplicate_ack(prior.ingress_seq);
       else
         em.rejected(RejectReason::DuplicateConflict, target);
@@ -70,7 +70,7 @@ class Exchange {
       return;
     }
     dedup_.insert(key, static_cast<std::uint32_t>(dedup_entries_.size()));
-    dedup_entries_.push_back(DedupEntry{cmd, ingress});
+    dedup_entries_.push_back(DedupEntry::of(cmd, ingress));
 
     // 2. Command type and instrument.
     if (!is_valid(cmd.type)) {
@@ -129,10 +129,43 @@ class Exchange {
       return static_cast<std::size_t>(z ^ (z >> 31));
     }
   };
+  // Everything same_payload() can read, packed: 48 bytes instead of 80. Source
+  // and client id are the table key; logical time is deliberately not part of
+  // the payload. Enum fields keep their raw bytes, so malformed commands
+  // compare exactly as before. Rebuilding a Command and reusing same_payload()
+  // keeps one definition of "same payload".
   struct DedupEntry {
-    Command cmd;
+    Price price;
+    Qty qty;
+    OrderId order_id;
     Seq ingress_seq;
+    InstrumentId instrument;
+    CommandType type;
+    Side side;
+    OrderType order_type;
+    TimeInForce tif;
+    SessionState session;
+
+    static DedupEntry of(const Command& c, Seq ingress) noexcept {
+      return {c.price, c.qty, c.order_id, ingress, c.instrument, c.type, c.side, c.order_type, c.tif, c.session};
+    }
+    Command command(SourceId source, ClientCmdId cid) const noexcept {
+      Command c;
+      c.type = type;
+      c.instrument = instrument;
+      c.source = source;
+      c.client_cmd_id = cid;
+      c.side = side;
+      c.order_type = order_type;
+      c.tif = tif;
+      c.price = price;
+      c.qty = qty;
+      c.order_id = order_id;
+      c.session = session;
+      return c;
+    }
   };
+  static_assert(sizeof(DedupEntry) <= 48, "dedup entry should stay packed");
 
   static std::size_t check_dedup_capacity(std::size_t n) {
     if (n == 0 || n >= std::numeric_limits<std::uint32_t>::max())
