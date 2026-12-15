@@ -1,5 +1,7 @@
-// Handwritten expected traces for V1 matching semantics
-// (docs/domain/command-event-contract.md). These are the independent,
+// Handwritten expected traces for V1 matching semantics, compiled once per
+// engine (see test_traces_*.cpp): every book variant must produce exactly
+// these events. Requires AGORA_TEST_BOOK (type) and AGORA_TEST_LABEL ("[x] ").
+// Contract: docs/domain/command-event-contract.md. These are the independent,
 // human-derived specification the engines are checked against: an
 // optimized engine agreeing with the reference proves nothing if both are
 // wrong in the same way (PRD FR-EX-03).
@@ -9,15 +11,14 @@
 
 #include <limits>
 
-#include "agora/reference/ref_book.hpp"
 #include "../support/harness.hpp"
 
 using namespace agora;
-using H = agora::testing::Harness<reference::RefBook>;
+using H = agora::testing::Harness<AGORA_TEST_BOOK>;
 using agora::Side;
 using agora::TimeInForce;
 
-TEST_CASE("match: resting on an empty book") {
+TEST_CASE(AGORA_TEST_LABEL "match: resting on an empty book") {
   H h;
   EXPECT_TRACE(h.run(h.limit(1, Side::Buy, 100, 10)), {"ACCEPT o1 BUY 10@100", "REST o1 BUY 10@100"});
   CHECK_EQ(*h.ex.book(1)->best_bid(), 100);
@@ -25,7 +26,7 @@ TEST_CASE("match: resting on an empty book") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("match: price priority first, then maker-price execution") {
+TEST_CASE(AGORA_TEST_LABEL "match: price priority first, then maker-price execution") {
   H h;
   h.run(h.limit(1, Side::Sell, 101, 5));  // o1
   h.run(h.limit(2, Side::Sell, 100, 5));  // o2 (better price, arrived later)
@@ -40,7 +41,7 @@ TEST_CASE("match: price priority first, then maker-price execution") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("match: FIFO within a level; partially filled maker keeps its place") {
+TEST_CASE(AGORA_TEST_LABEL "match: FIFO within a level; partially filled maker keeps its place") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 10));  // o1
   h.run(h.limit(2, Side::Sell, 100, 10));  // o2
@@ -53,7 +54,7 @@ TEST_CASE("match: FIFO within a level; partially filled maker keeps its place") 
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("match: three-level sweep, residual rests at the limit (owner trace exercise)") {
+TEST_CASE(AGORA_TEST_LABEL "match: three-level sweep, residual rests at the limit (owner trace exercise)") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 3));  // o1
   h.run(h.limit(1, Side::Sell, 101, 4));  // o2
@@ -71,7 +72,7 @@ TEST_CASE("match: three-level sweep, residual rests at the limit (owner trace ex
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("match: incoming sell consumes bids from the highest price") {
+TEST_CASE(AGORA_TEST_LABEL "match: incoming sell consumes bids from the highest price") {
   H h;
   h.run(h.limit(1, Side::Buy, 99, 5));   // o1
   h.run(h.limit(1, Side::Buy, 100, 5));  // o2
@@ -82,7 +83,7 @@ TEST_CASE("match: incoming sell consumes bids from the highest price") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("match: non-crossing orders rest on both sides; book never crossed") {
+TEST_CASE(AGORA_TEST_LABEL "match: non-crossing orders rest on both sides; book never crossed") {
   H h;
   h.run(h.limit(1, Side::Buy, 99, 5));
   EXPECT_TRACE(h.run(h.limit(2, Side::Sell, 100, 5)), {"ACCEPT o2 SELL 5@100", "REST o2 SELL 5@100"});
@@ -91,7 +92,7 @@ TEST_CASE("match: non-crossing orders rest on both sides; book never crossed") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("tif: IOC executes what it can and cancels the residual") {
+TEST_CASE(AGORA_TEST_LABEL "tif: IOC executes what it can and cancels the residual") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 5));  // o1
   EXPECT_TRACE(h.run(h.limit(2, Side::Buy, 100, 8, TimeInForce::IOC)),
@@ -103,7 +104,7 @@ TEST_CASE("tif: IOC executes what it can and cancels the residual") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("tif: FOK is all-or-nothing and respects its limit") {
+TEST_CASE(AGORA_TEST_LABEL "tif: FOK is all-or-nothing and respects its limit") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 5));  // o1
   h.run(h.limit(1, Side::Sell, 101, 5));  // o2
@@ -120,7 +121,7 @@ TEST_CASE("tif: FOK is all-or-nothing and respects its limit") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("market: bounded by collar, residual canceled, explicit rejections") {
+TEST_CASE(AGORA_TEST_LABEL "market: bounded by collar, residual canceled, explicit rejections") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 5));  // o1
   h.run(h.limit(1, Side::Sell, 200, 5));  // o2, beyond 100 + collar 50
@@ -137,7 +138,7 @@ TEST_CASE("market: bounded by collar, residual canceled, explicit rejections") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("market: collar is bounded by the price band, including near int64 limits") {
+TEST_CASE(AGORA_TEST_LABEL "market: collar is bounded by the price band, including near int64 limits") {
   InstrumentSpec band = make_test_instrument(1);
   band.max_price = 1000;
   H h({band});
@@ -163,7 +164,7 @@ TEST_CASE("market: collar is bounded by the price band, including near int64 lim
   EXPECT_CLEAN(x);
 }
 
-TEST_CASE("prices: negative prices are valid when the band allows them") {
+TEST_CASE(AGORA_TEST_LABEL "prices: negative prices are valid when the band allows them") {
   InstrumentSpec neg = make_test_instrument(1);
   neg.min_price = -1000;
   neg.max_price = 1000;
@@ -175,7 +176,7 @@ TEST_CASE("prices: negative prices are valid when the band allows them") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("cancel: owner only, explicit result, no resurrection") {
+TEST_CASE(AGORA_TEST_LABEL "cancel: owner only, explicit result, no resurrection") {
   H h;
   h.run(h.limit(1, Side::Buy, 100, 10));  // o1
   EXPECT_TRACE(h.run(h.cancel(2, 1)), {"REJECT NotOwner o1"});
@@ -189,7 +190,7 @@ TEST_CASE("cancel: owner only, explicit result, no resurrection") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("cancel: orders are scoped to their instrument") {
+TEST_CASE(AGORA_TEST_LABEL "cancel: orders are scoped to their instrument") {
   H h({make_test_instrument(1), make_test_instrument(2)});
   h.run(h.limit(1, Side::Buy, 100, 10, TimeInForce::GTC, 1));  // o1 on instrument 1
   EXPECT_TRACE(h.run(h.cancel(1, 1, 2)), {"REJECT UnknownOrder o1"});
@@ -199,7 +200,7 @@ TEST_CASE("cancel: orders are scoped to their instrument") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("replace: loses time priority and receives a new identity") {
+TEST_CASE(AGORA_TEST_LABEL "replace: loses time priority and receives a new identity") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 5));  // o1
   h.run(h.limit(2, Side::Sell, 100, 5));  // o2
@@ -216,7 +217,7 @@ TEST_CASE("replace: loses time priority and receives a new identity") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("replace: of a partially filled order sets a new total open quantity") {
+TEST_CASE(AGORA_TEST_LABEL "replace: of a partially filled order sets a new total open quantity") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 10));  // o1
   h.run(h.limit(2, Side::Buy, 100, 4));    // o2 executes 4 of o1
@@ -225,7 +226,7 @@ TEST_CASE("replace: of a partially filled order sets a new total open quantity")
   EXPECT_CLEAN(h);  // auditor: o1 accepted 10 = executed 4 + replaced-out 6
 }
 
-TEST_CASE("replace: a crossing replacement trades immediately") {
+TEST_CASE(AGORA_TEST_LABEL "replace: a crossing replacement trades immediately") {
   H h;
   h.run(h.limit(1, Side::Buy, 99, 5));    // o1
   h.run(h.limit(2, Side::Sell, 101, 5));  // o2
@@ -235,7 +236,7 @@ TEST_CASE("replace: a crossing replacement trades immediately") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("replace: validation order and ownership") {
+TEST_CASE(AGORA_TEST_LABEL "replace: validation order and ownership") {
   H h;
   h.run(h.limit(1, Side::Buy, 100, 5));  // o1
   EXPECT_TRACE(h.run(h.replace(1, 999, 0, 5)), {"REJECT InvalidPrice o999"});  // fields checked before lookup
@@ -245,7 +246,7 @@ TEST_CASE("replace: validation order and ownership") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("validation: malformed fields are rejected without consuming identities") {
+TEST_CASE(AGORA_TEST_LABEL "validation: malformed fields are rejected without consuming identities") {
   H h;
   EXPECT_TRACE(h.run(h.limit(1, Side::Buy, 0, 1)), {"REJECT InvalidPrice"});
   EXPECT_TRACE(h.run(h.limit(1, Side::Buy, 1'000'001, 1)), {"REJECT InvalidPrice"});
@@ -266,7 +267,7 @@ TEST_CASE("validation: malformed fields are rejected without consuming identitie
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("idempotency: exact retry is acknowledged, conflicting reuse is rejected") {
+TEST_CASE(AGORA_TEST_LABEL "idempotency: exact retry is acknowledged, conflicting reuse is rejected") {
   H h;
   const Command c = h.limit(1, Side::Buy, 100, 10);
   EXPECT_TRACE(h.run(c), {"ACCEPT o1 BUY 10@100", "REST o1 BUY 10@100"});
@@ -289,7 +290,7 @@ TEST_CASE("idempotency: exact retry is acknowledged, conflicting reuse is reject
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("idempotency: bounded table refuses new keys explicitly") {
+TEST_CASE(AGORA_TEST_LABEL "idempotency: bounded table refuses new keys explicitly") {
   ExchangeConfig cfg;
   cfg.dedup_capacity = 2;
   H h({make_test_instrument(1)}, cfg);
@@ -302,7 +303,7 @@ TEST_CASE("idempotency: bounded table refuses new keys explicitly") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("capacity: full book refuses GTC admission atomically; IOC/FOK/replace still work") {
+TEST_CASE(AGORA_TEST_LABEL "capacity: full book refuses GTC admission atomically; IOC/FOK/replace still work") {
   H h({make_test_instrument(1, 2)});
   h.run(h.limit(1, Side::Buy, 100, 5));  // o1
   h.run(h.limit(1, Side::Buy, 99, 5));   // o2
@@ -317,7 +318,7 @@ TEST_CASE("capacity: full book refuses GTC admission atomically; IOC/FOK/replace
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("session: close expires resting orders in id order; closed venue refuses new risk") {
+TEST_CASE(AGORA_TEST_LABEL "session: close expires resting orders in id order; closed venue refuses new risk") {
   H h;
   h.run(h.limit(1, Side::Buy, 100, 1));   // o1
   h.run(h.limit(2, Side::Sell, 105, 2));  // o2
@@ -335,7 +336,7 @@ TEST_CASE("session: close expires resting orders in id order; closed venue refus
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("identity: order id space exhaustion is an explicit rejection") {
+TEST_CASE(AGORA_TEST_LABEL "identity: order id space exhaustion is an explicit rejection") {
   ExchangeConfig cfg;
   cfg.first_order_id = std::numeric_limits<OrderId>::max() - 2;
   H h({make_test_instrument(1)}, cfg);
@@ -349,7 +350,7 @@ TEST_CASE("identity: order id space exhaustion is an explicit rejection") {
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("self-trade: V1 has no self-trade prevention; same-source orders match") {
+TEST_CASE(AGORA_TEST_LABEL "self-trade: V1 has no self-trade prevention; same-source orders match") {
   H h;
   h.run(h.limit(1, Side::Sell, 100, 5));
   EXPECT_TRACE(h.run(h.limit(1, Side::Buy, 100, 5)),
@@ -358,7 +359,7 @@ TEST_CASE("self-trade: V1 has no self-trade prevention; same-source orders match
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("envelope: sequences contiguous, causation and logical time propagated") {
+TEST_CASE(AGORA_TEST_LABEL "envelope: sequences contiguous, causation and logical time propagated") {
   H h;
   h.run(Command::limit(1, 1, 10, Side::Sell, 100, 5, TimeInForce::GTC, 1'000));
   h.run(Command::limit(1, 2, 10, Side::Buy, 0, 5, TimeInForce::GTC, 2'000));  // rejected: still sequenced
@@ -376,8 +377,8 @@ TEST_CASE("envelope: sequences contiguous, causation and logical time propagated
   EXPECT_CLEAN(h);
 }
 
-TEST_CASE("instrument: registration rejects duplicates and invalid specs") {
-  Exchange<reference::RefBook> ex;
+TEST_CASE(AGORA_TEST_LABEL "instrument: registration rejects duplicates and invalid specs") {
+  Exchange<AGORA_TEST_BOOK> ex;
   CHECK(ex.add_instrument(make_test_instrument(1)) == SpecError::None);
   CHECK(ex.add_instrument(make_test_instrument(1)) == SpecError::DuplicateInstrument);
   InstrumentSpec bad = make_test_instrument(2);
@@ -386,7 +387,7 @@ TEST_CASE("instrument: registration rejects duplicates and invalid specs") {
   CHECK(ex.book(2) == nullptr);
 }
 
-TEST_CASE("session: an instrument may start Closed") {
+TEST_CASE(AGORA_TEST_LABEL "session: an instrument may start Closed") {
   InstrumentSpec s = make_test_instrument(1);
   s.initial_session = SessionState::Closed;
   H h({s});

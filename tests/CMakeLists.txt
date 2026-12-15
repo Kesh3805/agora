@@ -4,9 +4,11 @@ target_link_libraries(agora_test_main PRIVATE agora_warnings)
 
 function(agora_test name)
   add_executable(${name} ${ARGN})
-  target_link_libraries(${name} PRIVATE agora_test_main agora_reference agora_venue agora_core agora_warnings)
+  target_link_libraries(${name} PRIVATE agora_test_main agora_reference agora_book agora_venue agora_core agora_warnings)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-agora_test(agora_unit_tests unit/test_core.cpp unit/test_reference_matching.cpp)
+agora_test(agora_unit_tests unit/test_core.cpp unit/test_book_structures.cpp
+  unit/test_traces_ref.cpp unit/test_traces_pool_sparse.cpp unit/test_traces_pool_dense.cpp)
+agora_test(agora_oracle_tests oracle/test_equivalence.cpp)
 agora_test(agora_property_tests property/test_properties.cpp)
