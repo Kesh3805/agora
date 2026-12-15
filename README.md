@@ -51,4 +51,6 @@ AGORA_PROP_SEEDS=500 build/release/tests/agora_property_tests   # longer propert
 
 ## License
 
-Not yet chosen. The PRD proposes Apache-2.0 or MIT, pending the owner's decision.
+[Apache License 2.0](LICENSE). Applies to AGORA's original code and documentation. Third-party material,
+including any future datasets or specifications such as Nasdaq ITCH, keeps its own terms and is not
+relicensed by this repository.
