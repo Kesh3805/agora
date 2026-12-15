@@ -27,32 +27,29 @@ class EventEmitter {
       : out_(out), next_event_seq_(next_event_seq), next_exec_id_(next_exec_id), env_(env) {}
 
   void accepted(OrderId id, Side side, TimeInForce tif, Price limit, Qty qty) {
-    Event e = base(EventType::OrderAccepted);
+    Event& e = append(EventType::OrderAccepted);
     e.order_id = id;
     e.side = side;
     e.tif = tif;
     e.price = limit;
     e.qty = qty;
-    push(e);
   }
   void rejected(RejectReason reason, OrderId target) {
-    Event e = base(EventType::OrderRejected);
+    Event& e = append(EventType::OrderRejected);
     e.reason = static_cast<std::uint16_t>(reason);
     e.order_id = target;
-    push(e);
   }
   void rested(OrderId id, Side side, Price price, Qty qty) {
-    Event e = base(EventType::OrderRested);
+    Event& e = append(EventType::OrderRested);
     e.order_id = id;
     e.side = side;
     e.price = price;
     e.qty = qty;
-    push(e);
   }
   // qty2 = taker remaining after this execution, qty3 = maker remaining after.
   void trade(OrderId taker, OrderId maker, SourceId maker_source, Side taker_side, Price price, Qty qty,
              Qty taker_remaining, Qty maker_remaining) {
-    Event e = base(EventType::TradeExecuted);
+    Event& e = append(EventType::TradeExecuted);
     e.exec_id = next_exec_id_++;
     e.order_id = taker;
     e.other_order_id = maker;
@@ -62,48 +59,48 @@ class EventEmitter {
     e.qty = qty;
     e.qty2 = taker_remaining;
     e.qty3 = maker_remaining;
-    push(e);
   }
   void filled(OrderId id, Side side) {
-    Event e = base(EventType::OrderFilled);
+    Event& e = append(EventType::OrderFilled);
     e.order_id = id;
     e.side = side;
-    push(e);
   }
   void canceled(OrderId id, Side side, Price price, Qty canceled_qty, CancelReason reason) {
-    Event e = base(EventType::OrderCanceled);
+    Event& e = append(EventType::OrderCanceled);
     e.order_id = id;
     e.side = side;
     e.price = price;
     e.qty = canceled_qty;
     e.reason = static_cast<std::uint16_t>(reason);
-    push(e);
   }
   // qty = remaining quantity removed from the old order; qty2 = new order quantity.
   void replaced(OrderId old_id, OrderId new_id, Side side, Price new_price, Qty old_remaining, Qty new_qty) {
-    Event e = base(EventType::OrderReplaced);
+    Event& e = append(EventType::OrderReplaced);
     e.order_id = old_id;
     e.other_order_id = new_id;
     e.side = side;
     e.price = new_price;
     e.qty = old_remaining;
     e.qty2 = new_qty;
-    push(e);
   }
   void session_changed(SessionState state) {
-    Event e = base(EventType::SessionChanged);
+    Event& e = append(EventType::SessionChanged);
     e.reason = static_cast<std::uint16_t>(state);
-    push(e);
   }
   void duplicate_ack(Seq original_ingress_seq) {
-    Event e = base(EventType::DuplicateAck);
+    Event& e = append(EventType::DuplicateAck);
     e.ref_seq = original_ingress_seq;
-    push(e);
   }
 
  private:
-  Event base(EventType t) const noexcept {
-    Event e{};
+  // Appends a zeroed event with its envelope and sequence number filled in, and
+  // returns it for the caller to complete IN PLACE. Building the event on the
+  // stack and copying it in cost ~35 ns per event against ~4 ns in place
+  // (docs/measurement/perf2-emission.md). The reference is valid only until
+  // the next append, so no method may hold it across another emission.
+  Event& append(EventType t) {
+    Event& e = out_.emplace_back();
+    e.event_seq = next_event_seq_++;
     e.ingress_seq = env_.ingress_seq;
     e.time = env_.time;
     e.instrument = env_.instrument;
@@ -111,10 +108,6 @@ class EventEmitter {
     e.client_cmd_id = env_.client_cmd_id;
     e.type = t;
     return e;
-  }
-  void push(Event& e) {
-    e.event_seq = next_event_seq_++;
-    out_.push_back(e);
   }
 
   std::vector<Event>& out_;
