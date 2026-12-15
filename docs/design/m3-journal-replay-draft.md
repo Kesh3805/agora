@@ -1,5 +1,7 @@
 # M3 design: canonical codec, journal, snapshot, replay
 
+> Implemented. Where this draft and ADR-0010 or the code differ (snapshot rows and manifest, leading chunks), those win.
+
 Status: DRAFT, not implemented
 
 - Date: 2026-12-15. Milestone: M3. Nothing here has been built, run or measured.

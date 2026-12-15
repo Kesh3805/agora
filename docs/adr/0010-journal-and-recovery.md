@@ -47,5 +47,6 @@ Snapshots follow the design with three simplifications, made while implementing:
   ADR-0001 said the core avoids platform APIs; that still holds for `core/`, `venue/`, `book/` and `reference/`.
 
 ## Evidence / how to revisit
-Tests in `tests/replay/`. Revisit the batch size after the durability benchmark, and decision 1 if journal bandwidth
+Tests in `tests/replay/`. The durability benchmark
+(`docs/measurement/m3-durability.md`) gave no reason to change the batch size. Revisit decision 1 if journal bandwidth
 becomes the limit.

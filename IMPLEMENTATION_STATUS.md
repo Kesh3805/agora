@@ -9,10 +9,10 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 
 | ID | Deliverable | Status | Gate result |
 |---|---|---|---|
-| M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); macOS not verified (A3). Linux and sanitizer builds pass in CI (A2). |
+| M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); macOS passes in CI (A3). Linux and sanitizer builds pass in CI (A2). |
 | M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
 | M2 | Pool, dense/sparse optimized books, benchmark framework | ✅ | Equivalence vs reference on all seeds + traces (3 pool engines), 0 allocs/op proved by counter, 7/7 mutants detected, W0–W4 × 5 interleaved replicates all valid; W2 sparse negative result published. Limits: noisy shared machine (§4). |
-| M3 | Codec, journal, snapshot, replay | ⬜ | Started: design draft (`docs/design/m3-journal-replay-draft.md`); code in progress, nothing verified here yet. |
+| M3 | Codec, journal, snapshot, replay | 🟡 | Code and tests done: checked replay on 4 engines, crash at every simulated file operation, real process kills, corruption matrix, snapshot + tail (§3, M3 evidence). **Open:** OWNER_GUIDE lesson 3; real power loss not tested; limits in A12. |
 | M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ⬜ | — |
 | M5 | OMS, risk, ledger, local gateway | ⬜ | — |
 | M6 | Scheduler, agents, shadow fill models, educational strategies | ⬜ | — |
@@ -21,7 +21,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M9 | Performance and scaling research | ⬜ | — |
 | M10 | OSS release and owner defense | ⬜ | License chosen: Apache-2.0 (A4 resolved). |
 
-M3 is in progress; nothing in M4–M10 exists yet. Empty directories `feed/ execution/ research/ python/ studio/`
+M3 lacks only what its row lists; nothing in M4–M10 exists yet. Empty directories `feed/ execution/ research/ python/ studio/`
 are placeholders from the PRD layout and contain no code.
 
 ## 2. Staged plan M0–M10 (requirements → acceptance tests → evidence)
@@ -54,6 +54,26 @@ build/*/tests/agora_property_tests  -> 4 test case(s) run, 0 failed
 ```
 
 The event, trade and reject totals above were read from console output; no log is stored.
+
+### M3 gate evidence (2026-12-15, commit `c534edf`, Linux x86-64, GCC 14.2 Release)
+
+```text
+agora_replay_tests -> 46 test case(s) run, 0 failed
+  replay: 23172 recorded events reproduced by each of 4 engines
+  process crash: 109 recovered and continued        power loss: 872 (41 first refused as unproven)
+  buffered: 246 recovered and continued             I/O error: 220
+  corruption matrix: 22154 damaged bytes -> 20657 Corrupt, 1497 UnprovenDamage, 0 accepted
+  snapshot + tail: 90 snapshot points, each on 4 engines
+  crashes with snapshots: 1092 recovered, 408 of them from a snapshot
+agora_kill_tests -> 40 of 40 real process kills recovered, no acknowledged command lost
+```
+
+Read from console output; no log is stored. Crashes and power loss in the first block are simulated
+(`tests/support/sim_directory.hpp`). In CI all 7 builds pass, Linux and macOS,
+sanitizers included ([run](https://github.com/Kesh3805/agora/actions/runs/49540937246)), and 40 of 40 injected bugs
+are caught ([run](https://github.com/Kesh3805/agora/actions/runs/49540937089)). Two earlier runs each let one
+through; both exposed test gaps, now closed.
+Costs: [m3-durability](docs/measurement/m3-durability.md).
 
 ### What the M1 tests cover
 
@@ -154,7 +174,14 @@ p99.9 service time 2.4–4.6 µs vs 10–27 µs. pool_hashed vs pool_dense: unre
 **Performance step 2** (`experiments/runs/20261215T104357Z-perf2-emission/`, 200 paired runs, all valid;
 `docs/measurement/perf2-emission.md`). Events are built in place instead of copied in. pool_dense, paired median
 1.02-1.23x; by the pre-set rule **4 wins, 6 unresolved, 0 losses** over 10 configurations. The ratios to the
-reference above predate this change, which also affects the reference engine; they need re-measuring.
+reference above predate this change, which also affects the reference engine.
+
+**All engines re-measured on Linux** ([linux-engines](docs/measurement/linux-engines.md), 5 replicates): `pool_dense`
+runs at 3.2-9.8x the reference for the book and 2.0-4.7x for the whole exchange with Exact idempotency on W1-W4,
+non-overlapping ranges. On W0 no difference is shown.
+
+**Durability** ([m3-durability](docs/measurement/m3-durability.md)): journaling without sync runs at about a sixth of
+in-memory speed; with one sync per 256 commands at about a tenth.
 
 **W0 (M0 control):**
 
@@ -194,12 +221,15 @@ x86-64); see A3.
 | A10 | Benchmark machine is a shared laptop. M2 ran unpinned with 1.5–6.6× replicate dispersion; perf steps 1 and 2 were pinned to one CPU and are still noisy | M2 and perf step 1 claim only non-overlapping ranges; perf step 2 uses a paired sign test | Pinned/dedicated Linux host (M9) |
 | A11 | M2 (unpinned) worst service times per configuration: 4.9–1,343 ms ref, 0.45–626 ms pool_sparse, 1.6–93 ms pool_dense. In the pinned perf1 run, 49 of 54 configurations stay below 4 ms | Hypothesised OS preemption; not verified | Measure with ETW/perf on a quiet host |
 
+| A12 | Known limits of recovery, from an independent review: a file can ask for very large allocations (dedup table, books) before it is rejected; whole chunks are read into memory; a directory-entry sync that failed and then succeeds is trusted; Windows documents no way to sync a directory; a tail cut exactly between records is not reported; faults during recovery after a failed sync, and during writes after a resume, are only partly tested; old chunks cannot be removed yet | Trusted local files only; supply `require_ingress` where acknowledgements are tracked | Before any multi-user use |
+| A13 | Raw files of the Linux benchmark runs are only on the rented machine | perf3, linux-engines and m3-durability tables cannot be checked from the repo | Copy them in, or re-run |
+
 ## 7. Next step
 
 Done: `pool_hashed` measured; idempotency overhead measured, then reduced by opt-in Sequenced mode (ADR-0009);
 event emission made in-place (perf step 2); order id map made compact (16-byte slots). Filling it at most 1/4
-was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). Next: re-measure all engines against the
-reference; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec, journal, replay).
+was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). All engines re-measured on Linux. M3 code
+and tests done. Next: OWNER_GUIDE lesson 3 closes M3; then journaling speed, or M4 (synthetic feed, ITCH subset).
 
 ## Corrections (2026-12-15)
 No results table changed. §4 said the venue layer is the dominant cost, gave 2.0–3.7 M ops/s for all pool books
