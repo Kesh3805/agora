@@ -39,6 +39,7 @@ std::string_view to_string(RejectReason v) noexcept {
     case RejectReason::DedupCapacityExhausted: return "DedupCapacityExhausted";
     case RejectReason::OrderIdExhausted: return "OrderIdExhausted";
     case RejectReason::InvalidSessionState: return "InvalidSessionState";
+    case RejectReason::StaleClientId: return "StaleClientId";
   }
   return "?RejectReason";
 }

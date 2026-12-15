@@ -22,10 +22,22 @@
 
 namespace agora {
 
+// Idempotency contract: docs/domain/command-event-contract.md §3 (Exact) and
+// §3a (Sequenced); rationale in docs/adr/0009-sequenced-idempotency.md.
+enum class IdempotencyMode : std::uint8_t {
+  Exact = 1,      // remember every (source, client_cmd_id); any order; lifetime limit dedup_capacity
+  Sequenced = 2,  // ids increase per source; retries acknowledged within retry_window; no lifetime limit
+};
+
 struct ExchangeConfig {
-  // Maximum distinct (source, client_cmd_id) keys remembered for idempotency.
+  IdempotencyMode idempotency = IdempotencyMode::Exact;
+  // Exact: maximum distinct (source, client_cmd_id) keys remembered.
   // Storage is reserved up front (no allocation per command); must be < 2^32.
   std::size_t dedup_capacity = std::size_t{1} << 16;
+  // Sequenced: distinct sources remembered, and recorded commands kept per
+  // source for retry acknowledgement. max_sources * retry_window < 2^32.
+  std::size_t max_sources = 256;
+  std::size_t retry_window = 256;
   // First venue order id; tests set it near the maximum to exercise exhaustion.
   OrderId first_order_id = 1;
 };
@@ -36,8 +48,17 @@ class Exchange {
   static constexpr OrderId kOrderIdLimit = std::numeric_limits<OrderId>::max();  // never issued
 
   explicit Exchange(ExchangeConfig cfg = {})
-      : cfg_(cfg), dedup_(check_dedup_capacity(cfg.dedup_capacity)), next_order_id_(cfg.first_order_id) {
-    dedup_entries_.reserve(cfg.dedup_capacity);
+      : cfg_(check_config(cfg)),
+        dedup_(sequenced() ? 1 : cfg.dedup_capacity),
+        seq_index_(sequenced() ? cfg.max_sources : 1),
+        next_order_id_(cfg.first_order_id) {
+    if (sequenced()) {
+      seq_sources_.reserve(cfg.max_sources);
+      seq_ids_.resize(cfg.max_sources * cfg.retry_window);
+      seq_entries_.resize(cfg.max_sources * cfg.retry_window);
+    } else {
+      dedup_entries_.reserve(cfg.dedup_capacity);
+    }
   }
 
   SpecError add_instrument(const InstrumentSpec& spec) {
@@ -56,21 +77,11 @@ class Exchange {
                                                                                                   : kNoOrder;
     // 1. Idempotency. Every command that reaches the venue consumes its
     //    (source, client_cmd_id), whatever its outcome.
-    const DedupKey key{cmd.source, cmd.client_cmd_id};
-    if (const std::uint32_t* idx = dedup_.find(key)) {
-      const DedupEntry& prior = dedup_entries_[*idx];
-      if (same_payload(prior.command(cmd.source, cmd.client_cmd_id), cmd))
-        em.duplicate_ack(prior.ingress_seq);
-      else
-        em.rejected(RejectReason::DuplicateConflict, target);
+    if (sequenced()) {
+      if (!sequenced_admit(cmd, ingress, target, em)) return;
+    } else if (!exact_admit(cmd, ingress, target, em)) {
       return;
     }
-    if (dedup_entries_.size() >= cfg_.dedup_capacity) {
-      em.rejected(RejectReason::DedupCapacityExhausted, target);  // not recorded
-      return;
-    }
-    dedup_.insert(key, static_cast<std::uint32_t>(dedup_entries_.size()));
-    dedup_entries_.push_back(DedupEntry::of(cmd, ingress));
 
     // 2. Command type and instrument.
     if (!is_valid(cmd.type)) {
@@ -108,8 +119,98 @@ class Exchange {
   Seq commands_processed() const noexcept { return next_ingress_ - 1; }
   Seq events_emitted() const noexcept { return next_event_seq_ - 1; }
   std::size_t dedup_size() const noexcept { return dedup_entries_.size(); }
+  std::size_t sources_known() const noexcept { return seq_sources_.size(); }
 
  private:
+  struct DedupEntry;  // defined below; declared here for the helpers' signatures
+  bool sequenced() const noexcept { return cfg_.idempotency == IdempotencyMode::Sequenced; }
+
+  // Exact mode (contract §3 step 1). Returns true if the command proceeds.
+  bool exact_admit(const Command& cmd, Seq ingress, OrderId target, EventEmitter& em) {
+    const DedupKey key{cmd.source, cmd.client_cmd_id};
+    if (const std::uint32_t* idx = dedup_.find(key)) {
+      answer_retry(dedup_entries_[*idx], cmd, target, em);
+      return false;
+    }
+    if (dedup_entries_.size() >= cfg_.dedup_capacity) {
+      em.rejected(RejectReason::DedupCapacityExhausted, target);  // not recorded
+      return false;
+    }
+    dedup_.insert(key, static_cast<std::uint32_t>(dedup_entries_.size()));
+    dedup_entries_.push_back(DedupEntry::of(cmd, ingress));
+    return true;
+  }
+
+  // Sequenced mode (contract §3a). Per source: high-water mark plus a ring of
+  // the last retry_window recorded commands. Ids in the ring strictly
+  // increase from oldest to newest, so a retry is found by binary search.
+  bool sequenced_admit(const Command& cmd, Seq ingress, OrderId target, EventEmitter& em) {
+    const std::uint32_t* si = seq_index_.find(cmd.source);
+    if (si == nullptr) {
+      if (seq_sources_.size() >= cfg_.max_sources) {
+        em.rejected(RejectReason::DedupCapacityExhausted, target);  // not recorded
+        return false;
+      }
+      const auto idx = static_cast<std::uint32_t>(seq_sources_.size());
+      seq_sources_.push_back(SourceState{0, static_cast<std::uint32_t>(idx * cfg_.retry_window), 0, 0});
+      seq_index_.insert(cmd.source, idx);
+      seq_record(seq_sources_.back(), cmd, ingress);
+      return true;
+    }
+    SourceState& s = seq_sources_[*si];
+    if (cmd.client_cmd_id > s.high) {
+      seq_record(s, cmd, ingress);
+      return true;
+    }
+    if (const DedupEntry* prior = seq_find(s, cmd.client_cmd_id)) {
+      answer_retry(*prior, cmd, target, em);
+      return false;
+    }
+    em.rejected(RejectReason::StaleClientId, target);  // too old for the window, or out of order
+    return false;
+  }
+
+  struct SourceState {
+    ClientCmdId high;       // highest recorded id (valid once count > 0)
+    std::uint32_t base;     // first slot of this source's ring
+    std::uint32_t next;     // ring position of the next write
+    std::uint32_t count;    // recorded commands held, <= retry_window
+  };
+
+  void seq_record(SourceState& s, const Command& cmd, Seq ingress) noexcept {
+    const std::size_t slot = s.base + s.next;
+    seq_ids_[slot] = cmd.client_cmd_id;
+    seq_entries_[slot] = DedupEntry::of(cmd, ingress);
+    s.high = cmd.client_cmd_id;
+    s.next = static_cast<std::uint32_t>((s.next + 1) % cfg_.retry_window);
+    if (s.count < cfg_.retry_window) ++s.count;
+  }
+
+  const DedupEntry* seq_find(const SourceState& s, ClientCmdId id) const noexcept {
+    const std::size_t w = cfg_.retry_window;
+    const std::size_t oldest = (s.next + w - s.count) % w;
+    auto phys = [&](std::size_t logical) { return s.base + (oldest + logical) % w; };
+    std::size_t lo = 0, hi = s.count;  // search [lo, hi) for id
+    while (lo < hi) {
+      const std::size_t mid = lo + (hi - lo) / 2;
+      const ClientCmdId v = seq_ids_[phys(mid)];
+      if (v == id) return &seq_entries_[phys(mid)];
+      if (v < id)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+    return nullptr;
+  }
+
+  template <class Entry>
+  void answer_retry(const Entry& prior, const Command& cmd, OrderId target, EventEmitter& em) {
+    if (same_payload(prior.command(cmd.source, cmd.client_cmd_id), cmd))
+      em.duplicate_ack(prior.ingress_seq);
+    else
+      em.rejected(RejectReason::DuplicateConflict, target);
+  }
+
   struct Venue {
     explicit Venue(const InstrumentSpec& s) : spec(s), book(s), session(s.initial_session) {}
     InstrumentSpec spec;
@@ -167,10 +268,19 @@ class Exchange {
   };
   static_assert(sizeof(DedupEntry) <= 48, "dedup entry should stay packed");
 
-  static std::size_t check_dedup_capacity(std::size_t n) {
-    if (n == 0 || n >= std::numeric_limits<std::uint32_t>::max())
-      throw std::invalid_argument("ExchangeConfig::dedup_capacity must be in [1, 2^32 - 1)");
-    return n;
+  static ExchangeConfig check_config(const ExchangeConfig& c) {
+    constexpr std::size_t kU32 = std::numeric_limits<std::uint32_t>::max();
+    if (c.idempotency == IdempotencyMode::Exact) {
+      if (c.dedup_capacity == 0 || c.dedup_capacity >= kU32)
+        throw std::invalid_argument("ExchangeConfig::dedup_capacity must be in [1, 2^32 - 1)");
+    } else if (c.idempotency == IdempotencyMode::Sequenced) {
+      if (c.max_sources == 0 || c.retry_window == 0 || c.max_sources >= kU32 || c.retry_window >= kU32 ||
+          c.max_sources * c.retry_window >= kU32)
+        throw std::invalid_argument("ExchangeConfig: need max_sources, retry_window >= 1 and product < 2^32");
+    } else {
+      throw std::invalid_argument("ExchangeConfig::idempotency is not a valid mode");
+    }
+    return c;
   }
 
   bool price_in_bounds(const Venue& v, Price p) const noexcept {
@@ -245,8 +355,12 @@ class Exchange {
 
   ExchangeConfig cfg_;
   std::map<InstrumentId, Venue> venues_;
-  FixedHashMap<DedupKey, std::uint32_t, DedupKeyHash> dedup_;  // key -> index into dedup_entries_
-  std::vector<DedupEntry> dedup_entries_;                       // reserved; append-only
+  FixedHashMap<DedupKey, std::uint32_t, DedupKeyHash> dedup_;  // Exact: key -> index into dedup_entries_
+  std::vector<DedupEntry> dedup_entries_;                       // Exact: reserved; append-only
+  FixedHashMap<SourceId, std::uint32_t, Mix64> seq_index_;      // Sequenced: source -> seq_sources_ index
+  std::vector<SourceState> seq_sources_;                        // Sequenced: reserved to max_sources
+  std::vector<ClientCmdId> seq_ids_;                            // Sequenced: rings, max_sources * window
+  std::vector<DedupEntry> seq_entries_;                         // Sequenced: payloads, parallel to seq_ids_
   Seq next_ingress_{1};
   Seq next_event_seq_{1};
   ExecId next_exec_id_{1};

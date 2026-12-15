@@ -10,6 +10,6 @@ endfunction()
 
 agora_test(agora_unit_tests unit/test_core.cpp unit/test_book_structures.cpp
   unit/test_traces_ref.cpp unit/test_traces_pool_sparse.cpp unit/test_traces_pool_dense.cpp
-  unit/test_traces_pool_hashed.cpp)
+  unit/test_traces_pool_hashed.cpp unit/test_sequenced_idempotency.cpp)
 agora_test(agora_oracle_tests oracle/test_equivalence.cpp)
 agora_test(agora_property_tests property/test_properties.cpp)

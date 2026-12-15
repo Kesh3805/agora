@@ -42,6 +42,7 @@ enum class RejectReason : std::uint16_t {
   DedupCapacityExhausted,  // idempotency table full; command not recorded
   OrderIdExhausted,
   InvalidSessionState,     // invalid enum or transition to the current state
+  StaleClientId,           // Sequenced idempotency: id <= source's high-water mark and outside the retry window
 };
 
 enum class CancelReason : std::uint16_t {

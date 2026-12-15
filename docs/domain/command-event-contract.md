@@ -34,7 +34,8 @@ Supported order combinations: Limit+GTC, Limit+IOC, Limit+FOK, Market+IOC. Anyth
 
 Every command receives the next **ingress sequence**, including rejected and duplicate ones. Then:
 
-1. **Idempotency** on key `(source, client_cmd_id)`:
+1. **Idempotency** on key `(source, client_cmd_id)`. The rules below are the default **Exact** mode; the opt-in
+   **Sequenced** mode replaces this step as described in §3a:
    - key seen, same payload (`same_payload`: type, instrument and type-relevant fields; time ignored) → `DuplicateAck{ref_seq = original ingress}`, no other effect;
    - key seen, different payload → `Rejected(DuplicateConflict)`;
    - table full → `Rejected(DedupCapacityExhausted)`, key **not** recorded;
@@ -52,6 +53,22 @@ Every command receives the next **ingress sequence**, including rejected and dup
 
 A rejection emits exactly one `OrderRejected` event and mutates nothing except the ingress counter and
 the idempotency table (step 1).
+
+## 3a. Sequenced idempotency mode (opt-in; ADR-0009)
+
+Selected with `ExchangeConfig::idempotency = IdempotencyMode::Sequenced`. Per source, let H be the highest
+client id recorded so far (initially none). Step 1 becomes:
+
+- no H yet, or `client_cmd_id > H` → **new**: recorded (H := id; payload kept in the source's ring of its last
+  `retry_window` recorded commands) whatever the outcome below. Gaps are allowed;
+- `client_cmd_id ≤ H` and in the ring → `DuplicateAck{ref_seq}` if same payload, else `Rejected(DuplicateConflict)`;
+- `client_cmd_id ≤ H` and not in the ring (too old, or never seen) → `Rejected(StaleClientId)`; nothing recorded;
+- source unknown and `max_sources` sources already known → `Rejected(DedupCapacityExhausted)`; nothing recorded.
+
+Guarantee: a `(source, client_cmd_id)` is executed **at most once** in both modes. Difference: in Sequenced
+mode a retry older than the window is refused (`StaleClientId`) instead of acknowledged, ids must increase per
+source, and there is no lifetime limit on commands. On streams whose ids increase per source, whose retries are
+within the window and which hit no capacity limit, both modes emit identical events.
 
 ## 4. Matching (NewOrder accepted, and Replace's new order)
 
