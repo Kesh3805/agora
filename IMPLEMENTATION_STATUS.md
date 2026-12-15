@@ -118,7 +118,7 @@ x86-64); see A3.
 | A2 | **ASan/UBSan unavailable** on MinGW GCC; TSan not applicable yet (single-threaded) | UB found only by Debug/Release disagreement (one real case, fixed) | Run `asan` preset on Linux/macOS |
 | A3 | **macOS ARM64 / Linux x86-64 builds not run** | Portability claimed by design, not verified | CI or owner machine; compare golden hash |
 | A4 | **License not chosen** (PRD: Apache-2.0 or MIT after owner confirmation) | No LICENSE file yet | Owner decision |
-| A5 | No git repository; manifests use a source-tree SHA-256 instead of a commit | Weaker provenance | Owner to `git init` and commit |
+| A5 | ~~No git repository~~ **Resolved 2026-12-15:** public repo https://github.com/Kesh3805/agora. The W0 run predates it and records only a source-tree SHA-256; new runs record the git revision too | — | — |
 | A6 | No self-trade prevention (by design, V1) | Same-source orders match | Separate spec later |
 | A7 | Conservative capacity admission refuses fillable GTC orders when full | Documented behaviour | Revisit with preflight in M2 if justified |
 | A8 | Shared venue layer is not cross-checked by engine comparison | Validation bugs rely on handwritten tests | ADR-0004 |
