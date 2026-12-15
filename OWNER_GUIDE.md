@@ -124,7 +124,8 @@ Run the other scenarios yourself: `agora_trace replace` (priority loss + idempot
 7. `venue/include/agora/venue/order_book.hpp` — the `OrderBook` concept: what a book promises.
 8. `reference/src/ref_book.cpp` — `submit`, `match_against`, `available` (FOK), `replace`, `check_invariants`.
 9. `core/src/auditor.cpp` — the independent checker; find the line that caught the FIFO mutant.
-10. `tests/unit/test_reference_matching.cpp` then `tests/property/test_properties.cpp` (+ `tests/support/`).
+10. `tests/unit/matching_traces.inc` (handwritten traces; since M2 compiled once per engine) then
+    `tests/property/test_properties.cpp` (+ `tests/support/`).
 11. `benchmarks/w0_crossing_pairs.cpp` and one raw file in `experiments/runs/*-w0/raw/`.
 
 ### 1.5 Design rationale in one paragraph each
@@ -181,3 +182,164 @@ Run the other scenarios yourself: `agora_trace replace` (priority loss + idempot
   whether the golden hash matches on other platforms.
 - **Unimplemented:** everything from M2 onward — optimized books, journal/replay, feeds, OMS/risk/ledger,
   simulation, Python, Studio.
+
+---
+
+## Lesson 2 (M2): making the book fast without making it different
+
+### 2.1 Market concepts
+
+**Depth and occupancy.** *Depth* is how much quantity rests near the touch (the best bid and ask). *Occupancy*
+is how many orders and price levels exist at all. They differ: a book can hold 100,000 orders spread across
+100,000 prices (deep in count, thin at any one price) or the same 100,000 orders on 400 prices. Which of the two
+a venue sees is decided by tick size relative to price, and the data structure that wins depends on that shape
+(§2.5).
+
+**Order flow is mostly not trading.** On real equity venues, most messages are adds and cancels, and only a
+small fraction become trades. Market makers continually re-quote, so the hot paths of a book are *insert into a
+FIFO* and *delete from the middle of a FIFO by id*. Matching matters, but cancellation by id must be O(1).
+Workload W3 exercises exactly this, with cancels and replaces aimed at recently added orders (a "hot set").
+
+**Sweeps.** A large aggressive order walks several price levels (W4). Cost then scales with the number of
+levels and orders consumed. The FOK preflight has to answer "is there enough?" without walking every order,
+which is why each level carries an aggregate `total`.
+
+### 2.2 Computer-science concepts
+
+**Pools, intrusive lists and handles.** A `std::list` node is a separate heap allocation holding a pointer
+to the next node. `OrderPool` instead allocates all `OrderNode`s up front in one array. `prev`/`next` are
+32-bit *slot indices* stored inside the order itself (an *intrusive* list), and freed slots go to a free list.
+Insert and delete are O(1) with no allocator calls, the nodes are contiguous, and indices are half the size of
+pointers.
+
+**The ABA / stale-handle problem.** If order 7 lives in slot 3, is cancelled, and order 8 then reuses slot 3,
+anything still holding "slot 3" for order 7 now silently points at order 8. Every slot therefore carries a
+*generation* counter that increases on release, and a `Handle{index, generation}` resolves only while the
+generations match. The test `pool_book: hot slot reuse...` reuses one slot 10,000 times and proves that an old
+handle never resolves. Mutant P7 (no generation bump) is caught by it.
+
+**Open addressing with backward-shift deletion.** `FixedHashMap` stores entries inline in a power-of-two
+table, at most half full, and on collision probes forward (*linear probing*). Deletion cannot just empty a
+slot: that would break the probe chain of a later key that collided past it. Tombstones fix that but
+accumulate under churn. *Backward shift* closes the gap by moving later entries back when that is legal, so
+the table stays as if the deleted key had never been inserted. Mutant P5 (no shift) is caught.
+
+**Hierarchical bitmaps.** `DenseLevels` keeps one `Level` per tick of the band. Finding the next occupied
+tick by scanning would be O(band). Instead, one bit per tick lives in 64-bit words, one bit per word in a summary
+level above them, and so on up. `std::countr_zero`/`countl_zero` (a single instruction on x86-64) finds the
+lowest or highest set bit of a word, so "next occupied price" takes about three word reads for a 2²²-tick band.
+The invariant is that *a summary bit is set if and only if its child word is nonzero*. Mutant P6 broke it, and
+the first version of the code then read past a word instead of failing loudly. That is why Debug builds now
+check the invariant during descent.
+
+**Sorted vector vs. tree.** `SparseLevels` keeps levels in a sorted contiguous array with the best price at
+the back. Contiguity makes binary search and iteration fast and the best price O(1). Inserting or deleting a
+level that is not near the back shifts every element behind it, which is O(L). That is cheap when L is a
+few hundred, and terrible when L is 50,000 (W2, §2.5).
+
+**Equivalence as the specification.** We did not write new expected outputs for the pool books. The
+reference book *is* the specification, and the gate is exact equality of every event and of periodic
+snapshots, on every command of 64 random seeds, plus the 27 human-written traces run against every engine.
+Three different opinions remain: the reference (written to be believed), each book's own `check_invariants`,
+and the `EventAuditor`, which looks only at events.
+
+**Measurement design.** A comparison is only fair if it is *same input, same validation, same process
+model, interleaved in time*.
+- `agora_bench` replays the identical frozen workload through each engine.
+- It checks each run's event checksum and final snapshot against the reference **in the same process**.
+- It counts heap allocations inside the timed loop.
+- `scripts/bench.py` shuffles the order of all configurations within each replicate, so machine drift does not
+  favor whichever engine runs first.
+
+### 2.3 What exists now (reading order, ≈ 40 minutes)
+
+1. `book/include/agora/book/order_pool.hpp`: `OrderNode`, `Handle`, `allocate`, `release`, `get`.
+2. `core/include/agora/core/fixed_hash_map.hpp`: `find`, `insert`, and especially `erase` (backward shift).
+3. `book/include/agora/book/hier_bitmap.hpp`: `set`, `clear` (upward propagation), `next`/`prev` (go up, then
+   down).
+4. `book/include/agora/book/price_levels.hpp`: `Level`, `DenseLevels::supports` (the 2²² refusal), and
+   `SparseLevels` (why is the best price at the *back*?).
+5. `book/include/agora/book/pool_book.hpp`: `submit` → `liquidity` (FOK) → `sweep` → `rest`; `take` (why is
+   `idx` read before `ids_.erase`?); `check_invariants`.
+6. `venue/include/agora/venue/exchange.hpp`: the bounded idempotency table and `Book::supports`.
+7. `tests/oracle/test_equivalence.cpp`, then `tests/unit/test_book_structures.cpp`.
+8. `benchmarks/workload.hpp` (how a frozen workload is generated and recorded), `benchmarks/agora_bench.cpp`
+   (boundaries, validation, allocation counting), then `scripts/bench.py`.
+9. `docs/adr/0008-pool-books.md` and `docs/measurement/m2-engines.md`.
+
+### 2.4 Design rationale
+
+- **Why one template with a pluggable index instead of two books?** The only question W1 vs. W2 asks is
+  *which price index*. Keeping storage, lookup and matching identical isolates that variable.
+- **Why are capacity bounds hard?** A pre-sized pool cannot grow. The venue already refuses GTC orders when the
+  book is full (A7), so the pool running out is a broken invariant, and broken invariants throw instead of
+  dropping orders silently.
+- **Why refuse wide bands in the dense book instead of falling back?** A silent fallback would make "dense"
+  results secretly measure something else. `UnsupportedByBook` makes the limit visible at registration.
+- **Why replace the idempotency `unordered_map`?** It allocated per command and rehashed unpredictably (the
+  hypothesised cause of W0's 104 ms outlier). The fixed table makes the exchange boundary allocation-free for
+  the pool books.
+
+### 2.5 Results (verified: run `20261215T073151Z-m2`, 360/360 runs valid)
+
+The full table and disclosures are in `docs/measurement/m2-engines.md`. In short:
+- **Pool books never allocate** per operation (0.000 allocs/op, both boundaries, all workloads); the reference
+  allocates 1.2–1.7 times per op.
+- **Dense beats the reference by 5–21× (median)** at the book boundary on W1, W3 and W4, with
+  non-overlapping replicate ranges. The gap grows with depth: 21× at 100k resting orders.
+- **Sparse collapses on W2**, about 60× slower than the reference, because a sorted vector with ~50k levels
+  shifts memory on every level birth or death. This is the negative result that §2.2 predicts.
+- **Dense pays in memory**: 207 MB on the 4M-tick W2 band against 25 MB for sparse.
+- **At the exchange boundary, the venue layer dominates** the pool books (2.0–3.7 M ops/s). The next
+  optimization target is there, not in the book.
+- The machine is noisy (2–4× replicate ranges). Treat medians as orientation, and trust only non-overlapping ranges.
+
+### 2.6 Independent exercises (do these without AI assistance)
+
+1. **Derivation.** For `PoolBook<DenseLevels>` and `PoolBook<SparseLevels>`, give the time complexity of: rest
+   at a new price, rest at an existing price, cancel by id, a sweep of k levels and m orders, and the FOK
+   preflight. Use L = occupied levels on a side and B = band width. Then explain, from those formulas alone,
+   which engine should win on W1, W2 and W4, and check your prediction against §2.5.
+2. **Hash map by hand.** Table size 8, hash(k) = k mod 8, linear probing. Insert 3, 11, 19, 4, then erase 11.
+   Draw the table after each step with backward shift. Then do it with tombstones, insert 27, and count the
+   probes for `find(19)` under each scheme.
+3. **Mutation.** In `PoolBook::take`, move `const std::uint32_t idx = h->index;` to after `ids_.erase(id)`.
+   Predict whether it is always, sometimes or never wrong, and which test should catch it. Verify, then revert.
+4. **Fix the negative result.** Replace `SparseLevels`' vector with a structure that has O(log L) level
+   insert/erase (for example a B-tree with fanout 16–64, or a `std::map` over pooled levels as a baseline). It
+   must pass `agora_oracle_tests` unchanged. Then run
+   `python scripts/bench.py --workloads w1-10k,w2-100k --engines pool_sparse,pool_dense` and report honestly,
+   including any workload where you are now *slower*.
+5. **Measurement critique.** Pick one cell of the latency tables in which p99.9 is more than 10× p50. List
+   three candidate causes, design an experiment that distinguishes them, and say which result would falsify each.
+
+### 2.7 Oral defense questions
+
+1. What exactly does "observationally identical to the reference" mean here, and which three independent
+   checks back it? Why not compare hashes only?
+2. Explain the ABA problem using slot reuse in `OrderPool`. What does the generation counter cost, and what
+   happens when it wraps at 2³²?
+3. Why does linear probing need backward-shift deletion or tombstones? What is the load-factor bound here and
+   why?
+4. How does `HierBitmap::next` find the next occupied price in about three memory reads? What invariant does it
+   depend on, and what did mutant P6 teach us about failing loudly?
+5. Why is the dense book refused for bands over 2²² ticks? What is its memory footprint per tick per side?
+6. The sparse book stores levels worst → best. Why not best → worst? Where does each choice put the shifting
+   cost?
+7. Defend publishing W2, in which a "fast" engine is far slower than the reference. What would hiding it have
+   cost?
+8. Why does `agora_bench` check equivalence *after* timing instead of before? Could checking inside the timed
+   loop change the result?
+9. Why must replicates be interleaved and run as separate processes? What bias does each choice remove?
+10. The venue's capacity rule rejects a GTC order that would have filled completely when the book is full (A7).
+    Does the pool book change the arguments for or against that rule?
+11. "Zero allocations per op". How is it proven, at which boundary, and what still allocates?
+12. Name two things the closed-loop p99 of the book boundary does **not** tell a trading firm.
+
+### 2.8 Status labels
+
+- **Verified (here):** equivalence of all pool engines with the reference (oracle, traces, golden hash),
+  container model tests, the 7-mutant check (IMPLEMENTATION_STATUS §3), zero allocations per op, and the run above.
+- **Uncertain:** whether the ms-scale maxima are OS preemption, and anything on other CPUs or compilers.
+- **Unimplemented:** journal and replay (M3) and everything after it. `pool_hashed` exists and passes the gates,
+  but is not yet benchmarked.

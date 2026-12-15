@@ -11,7 +11,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 |---|---|---|---|
 | M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); sanitizers and macOS/Linux builds not run (A2, A3). |
 | M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
-| M2 | Pool, dense/sparse optimized books, benchmark framework | ⬜ | — |
+| M2 | Pool, dense/sparse optimized books, benchmark framework | ✅ | Equivalence vs reference on all seeds + traces (3 pool engines), 0 allocs/op proved by counter, 7/7 mutants detected, W0–W4 × 5 interleaved replicates all valid; W2 sparse negative result published. Limits: noisy shared machine (§4). |
 | M3 | Codec, journal, snapshot, replay | ⬜ | — |
 | M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ⬜ | — |
 | M5 | OMS, risk, ledger, local gateway | ⬜ | — |
@@ -21,7 +21,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M9 | Performance and scaling research | ⬜ | — |
 | M10 | OSS release and owner defense | ⬜ | License chosen: Apache-2.0 (A4 resolved). |
 
-Nothing in M2–M10 exists yet. Empty directories `book/ feed/ replay/ execution/ research/ python/ studio/`
+Nothing in M3–M10 exists yet. Empty directories `feed/ replay/ execution/ research/ python/ studio/`
 are placeholders from the PRD layout and contain no code.
 
 ## 2. Staged plan M0–M10 (requirements → acceptance tests → evidence)
@@ -88,7 +88,48 @@ Six deliberate bugs were injected one at a time into `reference/src/ref_book.cpp
 `OrderAccepted` now carries TIF and the auditor maintains its own price-time view (FOK liquidity check,
 exhaustive-matching check, best-maker check). This is a real negative result that changed the design.
 
+### M2 gate evidence (2026-12-15)
+
+```text
+ctest --preset debug / --preset release        -> 100% tests passed out of 3 (unit, oracle, property)
+agora_unit_tests    -> 122 cases: 27 handwritten traces x 4 engines, container model tests, stale-handle reuse
+agora_oracle_tests  -> 64 seeds x 4000 commands, lockstep ref / pool_sparse / pool_dense / pool_hashed:
+                       every event equal per command, snapshots every 32 commands, invariants + auditor per command
+                       (480,784 events, 45,934 trades); golden stream hash equal for every engine
+```
+
+Mutation check on the M2 code (each injected alone, then reverted byte-identical; oracle at 16 seeds):
+
+| Mutant | Unit tests | Oracle |
+|---|---|---|
+| P1 sweep leaves level aggregate stale | 16 cases fail | detected, shrunk to 2 commands |
+| P2 rest links at FIFO front (LIFO) | 8 cases fail | detected (snapshot), shrunk to 2 |
+| P3 unlink forgets tail update | **0 fail** | detected (self-check), shrunk to 19 |
+| P4 dense bids iterate worst first | 4 cases fail | detected, shrunk to 2 |
+| P5 hash erase without backward shift | 1 case fails | detected, shrunk to 8 |
+| P6 bitmap clear never propagates up | 1 case fails | **first round: crashed (segfault), no diagnosis** → added Debug invariant check in descent; now detected and shrunk to 2 |
+| P7 pool generation not bumped | 2 cases fail | not detected (the id map never holds stale handles; only the dedicated reuse test sees it) |
+| Ex.3 (lesson) read slot index after `erase` | **0 fail** | detected, shrunk to 8 |
+
+Every mutant is caught by at least one layer; P3 and Ex.3 *only* by the oracle, P7 *only* by unit tests.
+
 ## 4. Benchmarks (exploratory; see disclosures)
+
+**M2 matrix** (`experiments/runs/20261215T073151Z-m2/`, 360 runs, all valid; full analysis in
+`docs/measurement/m2-engines.md`). Book boundary, median M ops/s with replicate range:
+
+| workload | ref | pool_sparse | pool_dense |
+|---|---|---|---|
+| w1-10k | 1.26 [0.38–2.24] | 6.22 [2.41–7.65] | 6.38 [2.63–11.31] |
+| w1-100k | 0.18 [0.12–0.57] | 3.02 [2.61–4.60] | 3.83 [1.39–6.09] |
+| w2-100k | 0.50 [0.42–0.64] | **0.008** [0.005–0.013] | 1.31 [0.96–3.53] (207 MB) |
+| w3-10k | 0.96 [0.51–1.96] | 5.57 [2.50–8.45] | 6.69 [3.04–12.74] |
+| w4-10k | 1.27 [0.43–1.83] | 2.30 [1.89–6.89] | 7.30 [2.60–9.38] |
+
+Pool books: 0.000 heap allocs/op at both boundaries. Exchange boundary: pool books 2.0–3.7 M ops/s; the
+venue layer is now the dominant cost. Replicate ranges of 2–4× reflect an unpinned shared laptop.
+
+**W0 (M0 control):**
 
 W0 crossing-pairs control, reference engine, run `experiments/runs/20261215T063040Z-w0/`
 (manifest, 20 raw JSON files, summary). Median of 5 separate-process replicates, Release `-O3 -DNDEBUG`:
@@ -120,12 +161,13 @@ x86-64); see A3.
 | A4 | ~~License not chosen~~ **Resolved 2026-12-15:** owner chose Apache-2.0 (`LICENSE`) | — | Third-party data/spec terms still audited per dataset (M4, M10) |
 | A5 | ~~No git repository~~ **Resolved 2026-12-15:** public repo https://github.com/Kesh3805/agora. The W0 run predates it and records only a source-tree SHA-256; new runs record the git revision too | — | — |
 | A6 | No self-trade prevention (by design, V1) | Same-source orders match | Separate spec later |
-| A7 | Conservative capacity admission refuses fillable GTC orders when full | Documented behaviour | Revisit with preflight in M2 if justified |
+| A7 | Conservative capacity admission refuses fillable GTC orders when full | Documented behaviour; pool books rely on it (fixed pools) | Revisit only with a measured need |
 | A8 | Shared venue layer is not cross-checked by engine comparison | Validation bugs rely on handwritten tests | ADR-0004 |
 | A9 | Logical time is carried but not validated (monotonicity, bounds) | Scheduler (M6) must own this | M6 |
+| A10 | Benchmark machine is a shared, unpinned laptop with 2–4× replicate dispersion | Only non-overlapping ranges are claimed | Pinned/dedicated Linux host (M9) |
+| A11 | Max service times of 4–93 ms on all engines | Hypothesised OS preemption; not verified | Measure with ETW/perf on a quiet host |
 
 ## 7. Next step
 
-M2: pool-backed intrusive FIFO book with generation-checked handles, then dense-bitmap and sparse variants,
-each gated on event-for-event equivalence with `RefBook` across the property seeds and handwritten traces
-before any timing is taken; then frozen W1 generator and raw results.
+Performance push on the validated harness: benchmark `pool_hashed` (W2 without dense's memory), then test
+and reduce exchange-boundary overhead (idempotency table locality first). Then M3 (codec, journal, replay).
