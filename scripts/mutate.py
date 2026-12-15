@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Mutation check: inject one known bug at a time and require a test to fail.
+
+A passing suite only means something if it fails when the code is wrong. Each
+mutant is a small textual change; a mutant no suite catches is a test gap.
+Files are edited in place and restored, so this refuses to run on a dirty
+tree. Intended for CI: .github/workflows/mutation.yml.
+
+Usage: python3 scripts/mutate.py [--shard I/N] [--preset debug] [--list]
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MAP = "core/include/agora/core/fixed_hash_map.hpp"
+BITS = "book/include/agora/book/hier_bitmap.hpp"
+CANON = "core/src/canonical.cpp"
+FRAME = "replay/src/frame.cpp"
+CRC = "core/include/agora/core/crc32c.hpp"
+
+# (name, file, original text (must occur exactly once), replacement)
+MUTANTS = [
+    ("map-erase-keeps-slot", MAP, "    slots_[hole].reset();\n", ""),
+    ("map-shift-boundary", MAP, "hole <= j ? (hole < h && h <= j)", "hole <= j ? (hole <= h && h <= j)"),
+    ("map-shift-wraparound", MAP, ": (hole < h || h <= j);", ": (hole < h && h <= j);"),
+    ("map-accepts-marker", MAP, "size_ >= max_ || !Slot::storable(v)", "size_ >= max_"),
+    ("map-capacity-off-by-one", MAP, "if (size_ >= max_ ||", "if (size_ > max_ ||"),
+    ("map-fibonacci-hash", MAP, "    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;\n    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;\n    return z ^ (z >> 31);",
+     "    return (z * 0x9E3779B97F4A7C15ull) >> 49;"),
+    ("bitmap-set-skips-parent", BITS, "if (!was_zero) return;", "return;"),
+    ("bitmap-clear-skips-parent", BITS, "if (w != 0) return;", "return;"),
+    ("bitmap-next-skips-word", BITS, "pos = (pos >> 6) + 1;", "pos = (pos >> 6) + 2;"),
+    ("codec-price-qty-swapped", CANON, "r.u8(tif) && r.i64(c.price) && r.i64(c.qty)", "r.u8(tif) && r.i64(c.qty) && r.i64(c.price)"),
+    ("codec-normalizes-side", CANON, "  c.side = static_cast<Side>(side);", "  c.side = side > 2 ? Side{} : static_cast<Side>(side);"),
+    ("codec-skips-event-check", CANON, "  if (!emittable(e)) return false;\n", ""),
+    ("crc-wrong-polynomial", CRC, "0x82F63B78u", "0xEDB88320u"),
+    ("frame-ignores-header-crc", FRAME, "if (!read || crc32c(rest.first(kFrameHeaderBytes - 4)) != header_crc)", "if (!read)"),
+    ("frame-ignores-body-crc", FRAME, "if (crc32c(body) != body_crc) return FrameStatus::BadBody;", ""),
+    ("frame-ignores-sequence", FRAME, "  if (seq != expected_seq_) return FrameStatus::BadSequence;\n", ""),
+    ("frame-ignores-reserved", FRAME, " || reserved != 0", ""),
+    ("frame-wrong-seq-as-cut", FRAME, "  if (seq != expected_seq_) return FrameStatus::BadSequence;\n\n  if (rest.size() - kFrameHeaderBytes < body_len) return FrameStatus::ShortBody;\n",
+     "  if (rest.size() - kFrameHeaderBytes < body_len) return FrameStatus::ShortBody;\n  if (seq != expected_seq_) return FrameStatus::BadSequence;\n"),
+]
+SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests"]
+
+
+def run_suite(exe: Path) -> str:
+    try:
+        rc = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, timeout=600).returncode
+    except subprocess.TimeoutExpired:
+        return "HANG"
+    return "pass" if rc == 0 else "FAIL"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shard", default="1/1")
+    ap.add_argument("--preset", default="debug")
+    ap.add_argument("--list", action="store_true", help="check that every mutant still applies, then stop")
+    args = ap.parse_args()
+
+    texts = {}
+    for name, file, old, _ in MUTANTS:
+        texts.setdefault(file, (ROOT / file).read_bytes())
+        n = texts[file].decode().replace("\r\n", "\n").count(old)
+        if n != 1:
+            sys.exit(f"{name}: original text occurs {n} times in {file}; update the mutant")
+    if args.list:
+        print(f"{len(MUTANTS)} mutants apply")
+        return 0
+    if subprocess.run(["git", "status", "--porcelain", "-uno"], cwd=ROOT, capture_output=True, text=True).stdout.strip():
+        sys.exit("refusing to run: the working tree has uncommitted changes")
+
+    i, n = (int(x) for x in args.shard.split("/"))
+    build = ["cmake", "--build", "--preset", args.preset]
+    tests = ROOT / "build" / args.preset / "tests"
+    subprocess.run(build, cwd=ROOT, check=True, capture_output=True)
+    clean = {s: run_suite(tests / s) for s in SUITES}
+    print("unmodified code:", clean, flush=True)
+    if set(clean.values()) != {"pass"}:
+        sys.exit("the unmodified code must pass first")
+
+    bad = []
+    for name, file, old, new in MUTANTS[i - 1::n]:
+        path = ROOT / file
+        try:
+            path.write_bytes(texts[file].decode().replace("\r\n", "\n").replace(old, new).encode())
+            built = subprocess.run(build, cwd=ROOT, capture_output=True, text=True)
+            if built.returncode != 0:
+                print(f"INVALID   {name}: does not compile\n{built.stdout[-1500:]}", flush=True)
+                bad.append(name)
+                continue
+            got = {s: run_suite(tests / s) for s in SUITES}
+        finally:
+            path.write_bytes(texts[file])
+        caught = [s.removeprefix("agora_").removesuffix("_tests") + (" (hang)" if r == "HANG" else "") for s, r in got.items() if r != "pass"]
+        print(f"{'caught   ' if caught else 'SURVIVED '} {name}: {', '.join(caught) or 'no suite failed'}", flush=True)
+        if not caught:
+            bad.append(name)
+    print(f"{len(MUTANTS[i - 1::n]) - len(bad)} of {len(MUTANTS[i - 1::n])} caught; not caught: {bad or 'none'}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

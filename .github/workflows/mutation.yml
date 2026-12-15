@@ -1,0 +1,33 @@
+# Injects known bugs and requires the tests to fail. Runs when the mutants or
+# the code they target change; about 20 rebuilds, so it is not part of ci.yml.
+name: mutation
+on:
+  push:
+    paths:
+      - scripts/mutate.py
+      - .github/workflows/mutation.yml
+      - core/**
+      - book/**
+      - venue/**
+      - replay/**
+      - tests/**
+permissions:
+  contents: read
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build g++-14
+      - run: cmake --preset debug
+      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/5
