@@ -218,11 +218,12 @@ anything still holding "slot 3" for order 7 now silently points at order 8. Ever
 generations match. The test `pool_book: hot slot reuse...` reuses one slot 10,000 times and proves that an old
 handle never resolves. Mutant P7 (no generation bump) is caught by it.
 
-**Open addressing with backward-shift deletion.** `FixedHashMap` stores entries inline in a power-of-two
-table, at most half full, and on collision probes forward (*linear probing*). Deletion cannot just empty a
-slot: that would break the probe chain of a later key that collided past it. Tombstones fix that but
-accumulate under churn. *Backward shift* closes the gap by moving later entries back when that is legal, so
-the table stays as if the deleted key had never been inserted. Mutant P5 (no shift) is caught.
+**Open addressing with backward-shift deletion.** `FixedHashMap` stores entries inline in a power-of-two table,
+at most half full (a quarter for the order id map since `6df2ceb`), and on collision probes forward (*linear
+probing*). Deletion cannot just empty a slot: that would break the probe chain of a later key that collided past
+it. Tombstones fix that but accumulate under churn. *Backward shift* closes the gap by moving later entries back
+when that is legal, so the table stays as if the deleted key had never been inserted. Mutant P5 (no shift) is
+caught.
 
 **Hierarchical bitmaps.** `DenseLevels` keeps one `Level` per tick of the band. Finding the next occupied
 tick by scanning would be O(band). Instead, one bit per tick lives in 64-bit words, one bit per word in a summary
@@ -282,6 +283,9 @@ model, interleaved in time*.
 
 ### 2.5 Results (verified: run `20261215T073151Z-m2`, 360/360 runs valid)
 
+> **These numbers predate later changes.** The ratios to the reference were measured before in-place event
+> emission (§2.10), which also changes the reference engine, and have not been re-measured.
+
 The full table and disclosures are in `docs/measurement/m2-engines.md`. In short:
 - **Pool books never allocate** per operation (0.000 allocs/op, both boundaries, all workloads); the reference
   allocates 1.2–1.7 times per op.
@@ -290,9 +294,9 @@ The full table and disclosures are in `docs/measurement/m2-engines.md`. In short
 - **Sparse collapses on W2**, about 60× slower than the reference, because a sorted vector with ~50k levels
   shifts memory on every level birth or death. This is the negative result that §2.2 predicts.
 - **Dense pays in memory**: 207 MB on the 4M-tick W2 band against 25 MB for sparse.
-- **At the exchange boundary, the venue layer dominates** the pool books (2.0–3.7 M ops/s). The next
-  optimization target is there, not in the book.
-- The machine is noisy (2–4× replicate ranges). Treat medians as orientation, and trust only non-overlapping ranges.
+- **At the exchange boundary, venue work is a large share of the time**: 29–54% of pool_dense's per-command time by
+  medians on W1, W3 and W4 (2.7–3.7 M ops/s). W2 is unresolved. That made the venue layer worth measuring next.
+- The machine is noisy (1.5–6.6× replicate ranges). Treat medians as orientation, and trust only non-overlapping ranges.
 
 ### 2.6 Independent exercises (do these without AI assistance)
 
@@ -341,8 +345,8 @@ The full table and disclosures are in `docs/measurement/m2-engines.md`. In short
 - **Verified (here):** equivalence of all pool engines with the reference (oracle, traces, golden hash),
   container model tests, the 7-mutant check (IMPLEMENTATION_STATUS §3), zero allocations per op, and the run above.
 - **Uncertain:** whether the ms-scale maxima are OS preemption, and anything on other CPUs or compilers.
-- **Unimplemented:** journal and replay (M3) and everything after it. `pool_hashed` exists and passes the gates,
-  but is not yet benchmarked.
+- **Unimplemented:** journal and replay (M3) and everything after it. `pool_hashed` passes the gates and has
+  been benchmarked (§2.9).
 
 ### 2.9 Follow-up: two performance changes and how they were justified
 
@@ -350,14 +354,16 @@ The full table and disclosures are in `docs/measurement/m2-engines.md`. In short
 price in about three word reads. It loses on memory because it stores a 24-byte `Level` for *every tick*. The
 hashed index keeps the bitmap (1 bit per tick: 0.5 MB per side for 4M ticks) and stores `Level`s only for
 occupied prices, in a pool sized to capacity, located through a hash map. On W2 it uses 30 MB instead of 207 MB
-and runs about 170× faster than the sorted-vector sparse book. In median it is slower than dense, because one
-hash probe per level access costs more than array indexing. A trade-off, reported as one.
+and its median is over 100× the sorted-vector sparse book's (separate runs, not interleaved). Against dense the
+speed is unresolved: ranges overlap on every workload and boundary measured. The memory difference is certain.
 
 **Sequenced idempotency** (ADR-0009, contract §3a). The *method* matters more than the result:
 1. *Measure where the time goes.* The exchange boundary was about 107 ns per command slower than the book
-   boundary on W1-100k.
+   boundary on W1-100k in the M2 run. (In the later pinned run the book median was the slower one, so this gap
+   is noisy.)
 2. *Form a hypothesis and test it in isolation.* Replaying only the idempotency traffic cost 85–105 ns per
-   command: one random probe into a ~48 MB table (a cache miss) plus a payload copy.
+   command (from an isolated probe; raw output not stored): one random probe into a table of 25–50 MB (likely a
+   cache miss) plus a payload copy.
 3. *Try cheap fixes first, and reject the ones that cheat or don't work.* A locality hash risked pathological
    probe clusters. A payload fingerprint could turn a conflict into a false acknowledgement. Packing entries
    was exact and helped a little.
@@ -382,16 +388,27 @@ Defense questions:
 ### 2.10 Follow-up: the cost that two guesses missed
 
 Two plausible stories about the book's hot path were wrong. "It is cache misses" failed a depth sweep: cancel
-cost was flat up to 10,000 orders. "Events are cheap" failed an isolated probe: about 35 ns each, against about
-4 ns written in place. Read `docs/measurement/perf2-emission.md`, then `EventEmitter::append` in `emitter.hpp`.
+cost was flat up to 10,000 orders. "Events are cheap" failed an isolated probe: 36-42 ns each, against 4-5 ns
+written in place. All probe timings in this section are from an isolated probe; raw output not stored. Read
+`docs/measurement/perf2-emission.md`, then `EventEmitter::append` in `emitter.hpp`.
 
 Three lessons about measuring:
 - *The instrument has a cost.* One clock read was 33-60 ns, a large share of the first per-op breakdown.
 - *An impossible number is a bug in the benchmark.* 0.2 ns for a 128-byte write meant the compiler had deleted it.
-- *Fix the decision rule before the data.* Every median improved, yet only 4 of 10 configurations passed the rule.
+- *Fix the decision rule before the data.* Every median paired ratio was above 1, yet only 4 of 10
+  configurations passed the rule.
 
 Defense questions:
 1. Why does a flat cost from 500 to 10,000 orders argue against cache misses, and what does the rise at 40k show?
 2. Why do paired runs resolve smaller differences than comparing replicate ranges? What can pairing not fix?
 3. With ten configurations at p < 0.05, how many false wins would you expect if nothing had changed?
 4. `append` returns a reference into a vector. When does it become invalid, and why is the emitter still safe?
+
+### 2.11 Corrections (2026-12-15)
+
+Recomputing the prose from the raw JSON found claims that were too strong. The result tables were right.
+- §2.5 said the venue layer dominates the pool books, and gave 2–4× ranges.
+- §2.8 said `pool_hashed` was not benchmarked, while §2.9 quoted its results.
+- §2.9 said `pool_hashed` is 170× faster than sparse (two separate runs) and slower than dense (unresolved), and gave
+  one table size for all workloads.
+- §2.10 said every median improved. On W2 `exchange-seq` the "after" median is lower; only the paired ratio is above 1.

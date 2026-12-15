@@ -34,3 +34,18 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }} --verbose
+
+  macos:
+    runs-on: macos-14  # ARM64
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [release, asan]
+    name: macos arm64 ${{ matrix.preset }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ninja || brew install ninja
+      - run: c++ --version && cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }} --verbose

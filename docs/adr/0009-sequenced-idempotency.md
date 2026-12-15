@@ -8,11 +8,12 @@
 The venue de-duplicates on `(source, client_cmd_id)` (contract §3 step 1). Today ("Exact" mode) it remembers
 **every** key it has ever recorded, together with the payload, in a fixed table of `dedup_capacity` entries.
 
-Measured costs (2026-12-15, `docs/measurement/m2-engines.md` and an isolated probe replaying the exact
-idempotency traffic of W1-100k and W3-10k):
-- **Speed.** 85–105 ns per command, almost the entire gap between the book boundary and the exchange boundary
-  for the pool books. Two costs dominate: one random probe into a table of ~2M slots (≈ 48 MB, so a DRAM miss
-  per command) and one payload append. Packing entries to 48 bytes (commit 6764bf9) recovers only ≈ 15–25 ns.
+Measured costs (2026-12-15). The per-command costs replay the exact idempotency traffic of W1-100k and W3-10k and
+are from an isolated probe; raw output not stored. The boundary gaps are from `docs/measurement/m2-engines.md`:
+- **Speed.** 85–105 ns per command. For pool_dense the gap between the book and exchange medians is 106 ns on
+  W1-100k, so this is most of it, and 141 ns on W3-10k, so this is 60–75% of it. Two costs dominate: one random
+  probe into a table of 1–2M slots (about 25 MB on W3-10k, 50 MB on W1-100k, so likely a DRAM miss per command) and
+  one payload append. Packing entries to 48 bytes (commit 6764bf9) recovers only ≈ 15–25 ns (same probe).
 - **Liveness cliff.** After `dedup_capacity` distinct commands (default 65,536), *every* further new command
   is rejected with `DedupCapacityExhausted`. A long simulation therefore stops accepting orders, so the cost
   is not only speed.
@@ -77,3 +78,8 @@ within the window, and neither mode hits a capacity limit, the two modes produce
 - The contract gains §3a and one reject reason. Clients of Sequenced mode must increase ids per source,
   which every real order-entry protocol already requires.
 - If adopted, the default may later flip by a new ADR, never silently.
+
+## Corrections (2026-12-15)
+The decision is unchanged. The context said the probe cost was almost the entire boundary gap for the pool books;
+that holds on W1-100k but not on W3-10k. It gave ~2M slots (≈ 48 MB) for both workloads; W3-10k has half that. It
+also cited `m2-engines.md` for probe figures that are not in it.

@@ -6,10 +6,13 @@ no claim of profitability.
 
 > Ambition is unlimited. Claims are bounded by evidence.
 
-**Current state (2026-12-15): M0 partial, M1 complete.** A reference exchange (price-time priority; GTC, IOC,
-FOK, bounded market; cancel; replace; sessions; idempotent retries; explicit capacity limits) with handwritten
-trace tests, seeded property tests, an independent event auditor and a disclosed W0 control benchmark.
-Everything else in the PRD is **not implemented yet** — see [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+**Current state (2026-12-15): M0 partial, M1 and M2 complete, M3 started.** A reference exchange (price-time
+priority; GTC, IOC, FOK, bounded market; cancel; replace; sessions; idempotent retries; explicit capacity
+limits) with handwritten trace tests, seeded property tests, an independent event auditor and a disclosed W0
+control benchmark. Three pool-based order books (dense, sparse and hashed price indexes) are checked event for
+event against the reference and benchmarked on synthetic workloads ([results and
+limits](docs/measurement/m2-engines.md)). Everything else in the PRD is **not implemented yet** — see
+[IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Build and test
 
@@ -21,8 +24,9 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 cmake --preset asan    && cmake --build --preset asan    && ctest --preset asan     # Linux/macOS only
 ```
 
-Verified so far only on Windows 11 x86-64 with MinGW-w64 GCC 16.2 (Debug and Release). macOS/Linux and
-sanitizer builds are pending.
+Verified mainly on Windows 11 x86-64 with MinGW-w64 GCC 16.2 (Debug and Release). Linux x86-64
+builds with GCC 14 and Clang 18, including ASan+UBSan, run in CI ([workflow](.github/workflows/ci.yml)); see
+IMPLEMENTATION_STATUS for what has been confirmed. macOS is not verified.
 
 ## Try it
 
@@ -41,8 +45,9 @@ AGORA_PROP_SEEDS=500 build/release/tests/agora_property_tests   # longer propert
 | `core/` | units, checked arithmetic, commands, events, emitter, snapshot, canonical hash, PRNG, event auditor |
 | `venue/` | `Exchange<Book>` venue state machine and the `OrderBook` concept |
 | `reference/` | `RefBook`, the deliberately simple oracle book |
-| `tests/` | handwritten traces (`unit/`), property tests (`property/`), harness and generators (`support/`) |
-| `benchmarks/`, `scripts/` | W0 control benchmark and evidence-bundle runner |
+| `book/` | `PoolBook`: order pool, matching, and dense, sparse and hashed price indexes |
+| `tests/` | handwritten traces (`unit/`), engine equivalence (`oracle/`), property tests (`property/`), harness and generators (`support/`) |
+| `benchmarks/`, `scripts/` | W0 control and W0–W4 engine benchmarks, evidence-bundle runners |
 | `experiments/runs/` | run manifests and raw benchmark output |
 | `docs/domain/` | the V1 command/event/matching contract |
 | `docs/adr/` | architectural decision records |

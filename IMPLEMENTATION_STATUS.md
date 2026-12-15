@@ -9,10 +9,10 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 
 | ID | Deliverable | Status | Gate result |
 |---|---|---|---|
-| M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); sanitizers and macOS/Linux builds not run (A2, A3). |
+| M0 | Scaffold, core contracts, test harness, baseline harness, lesson 1 | 🟡 | Build/tests ✅, disclosed W0 control ✅, lesson ✅. **Open:** Stage 0 starter absent (A1); macOS not verified (A3). Linux and sanitizer builds pass in CI (A2). |
 | M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
 | M2 | Pool, dense/sparse optimized books, benchmark framework | ✅ | Equivalence vs reference on all seeds + traces (3 pool engines), 0 allocs/op proved by counter, 7/7 mutants detected, W0–W4 × 5 interleaved replicates all valid; W2 sparse negative result published. Limits: noisy shared machine (§4). |
-| M3 | Codec, journal, snapshot, replay | ⬜ | — |
+| M3 | Codec, journal, snapshot, replay | ⬜ | Started: design draft (`docs/design/m3-journal-replay-draft.md`); code in progress, nothing verified here yet. |
 | M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ⬜ | — |
 | M5 | OMS, risk, ledger, local gateway | ⬜ | — |
 | M6 | Scheduler, agents, shadow fill models, educational strategies | ⬜ | — |
@@ -21,7 +21,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M9 | Performance and scaling research | ⬜ | — |
 | M10 | OSS release and owner defense | ⬜ | License chosen: Apache-2.0 (A4 resolved). |
 
-Nothing in M3–M10 exists yet. Empty directories `feed/ replay/ execution/ research/ python/ studio/`
+M3 is in progress; nothing in M4–M10 exists yet. Empty directories `feed/ execution/ research/ python/ studio/`
 are placeholders from the PRD layout and contain no code.
 
 ## 2. Staged plan M0–M10 (requirements → acceptance tests → evidence)
@@ -52,6 +52,8 @@ build/*/tests/agora_property_tests  -> 4 test case(s) run, 0 failed
   reject breakdown covers 13 reasons; all 5 cancel reasons exercised
   golden: seed 2026 x 5000 commands -> 10591 events, hash 0x084ce0dac06cbdf9 (Debug == Release)
 ```
+
+The event, trade and reject totals above were read from console output; no log is stored.
 
 ### What the M1 tests cover
 
@@ -91,14 +93,27 @@ exhaustive-matching check, best-maker check). This is a real negative result tha
 ### M2 gate evidence (2026-12-15)
 
 ```text
-ctest --preset debug / --preset release        -> 100% tests passed out of 3 (unit, oracle, property)
-agora_unit_tests    -> 122 cases: 27 handwritten traces x 4 engines, container model tests, stale-handle reuse
-agora_oracle_tests  -> 64 seeds x 4000 commands, lockstep ref / pool_sparse / pool_dense / pool_hashed:
+ctest --preset debug / --preset release        -> 100% tests passed out of 3 (unit, oracle, property),
+                       Windows, before 6df2ceb
+agora_unit_tests    -> 135 cases (counted in the source at 6df2ceb): 27 handwritten traces x 4 engines,
+                       10 container/pool tests, 10 Sequenced idempotency tests, 7 core tests
+agora_oracle_tests  -> 2 cases. 64 seeds x 4000 commands, lockstep ref / pool_sparse / pool_dense / pool_hashed:
                        every event equal per command, snapshots every 32 commands, invariants + auditor per command
-                       (480,784 events, 45,934 trades); golden stream hash equal for every engine
+                       Linux, GCC 14.2 Release, 6df2ceb or later: 256,000 commands, 485,170 events,
+                       45,176 trades identical across 4 engines
+agora_property_tests -> 4 cases; golden hash 0x084ce0dac06cbdf9 on Linux, same as on Windows
 ```
 
-Mutation check on the M2 code (each injected alone, then reverted byte-identical; oracle at 16 seeds):
+The Linux totals were read from console output; no log is stored.
+
+**Old oracle limitation.** Until `6df2ceb` the oracle's prices stayed inside one 64-tick bitmap word. Its earlier
+passes (480,784 events and 45,934 trades on Windows, 122 unit cases at that time) therefore did not test crossings
+between bitmap words or summary levels. The oracle now cycles through five price profiles: one word, word edge,
+summary edge, negative band, and wide band with large quantities. A quarter of the seeds also run the engines in
+Sequenced idempotency mode.
+
+Mutation check on the M2 code (each injected alone, then reverted byte-identical; oracle at 16 seeds, before
+`6df2ceb` widened it; not re-run since; no log stored):
 
 | Mutant | Unit tests | Oracle |
 |---|---|---|
@@ -126,8 +141,9 @@ Every mutant is caught by at least one layer; P3 and Ex.3 *only* by the oracle, 
 | w3-10k | 0.96 [0.51–1.96] | 5.57 [2.50–8.45] | 6.69 [3.04–12.74] |
 | w4-10k | 1.27 [0.43–1.83] | 2.30 [1.89–6.89] | 7.30 [2.60–9.38] |
 
-Pool books: 0.000 heap allocs/op at both boundaries. Exchange boundary: pool books 2.0–3.7 M ops/s; the
-venue layer is now the dominant cost. Replicate ranges of 2–4× reflect an unpinned shared laptop.
+Pool books: 0.000 heap allocs/op at both boundaries. Exchange boundary, pool_dense on W1–W4: medians 2.0–3.7 M
+ops/s. Without W2, venue work is 29–54% of pool_dense's per-command time by medians; W2 is unresolved. Replicate
+ranges are 1.5–6.6× wide (12 of 36 configurations exceed 4×) on an unpinned shared laptop.
 
 **Performance step 1** (`experiments/runs/20261215T092823Z-perf1/`, 540 pinned runs, all valid; analysis in
 `docs/measurement/perf1-idempotency.md`). Opt-in Sequenced idempotency (ADR-0009) vs Exact, pool_dense,
@@ -167,21 +183,26 @@ x86-64); see A3.
 | ID | Item | Impact | Next action |
 |---|---|---|---|
 | A1 | **Stage 0 starter and logs not present** in the workspace | W0 "reproduce starter" gate not met | Owner to supply; ADR-0007 |
-| A2 | **ASan/UBSan unavailable** on MinGW GCC; TSan not applicable yet (single-threaded) | UB found only by Debug/Release disagreement (one real case, fixed) | Run `asan` preset on Linux/macOS |
-| A3 | **macOS ARM64 / Linux x86-64 builds not run** | Portability claimed by design, not verified | CI or owner machine; compare golden hash |
+| A2 | ASan/UBSan are unavailable on MinGW GCC. **Resolved for Linux:** GCC 14 and Clang 18 ASan+UBSan builds pass all suites in CI ([run](https://github.com/Kesh3805/agora/actions/runs/49531814600), commit `f26255c`) | Sanitizer findings appear only after a push. TSan not applicable yet (single-threaded) | Keep the CI jobs green |
+| A3 | **macOS ARM64 not verified.** Linux x86-64 passes in CI (GCC 14 Debug/Release, Clang 18 Debug; [run](https://github.com/Kesh3805/agora/actions/runs/49531814600)) with the same golden hash as Windows | macOS portability claimed by design only | macOS job added to `ci.yml`; result to be recorded here |
 | A4 | ~~License not chosen~~ **Resolved 2026-12-15:** owner chose Apache-2.0 (`LICENSE`) | — | Third-party data/spec terms still audited per dataset (M4, M10) |
 | A5 | ~~No git repository~~ **Resolved 2026-12-15:** public repo https://github.com/Kesh3805/agora. The W0 run predates it and records only a source-tree SHA-256; new runs record the git revision too | — | — |
 | A6 | No self-trade prevention (by design, V1) | Same-source orders match | Separate spec later |
 | A7 | Conservative capacity admission refuses fillable GTC orders when full | Documented behaviour; pool books rely on it (fixed pools) | Revisit only with a measured need |
 | A8 | Shared venue layer is not cross-checked by engine comparison | Validation bugs rely on handwritten tests | ADR-0004 |
 | A9 | Logical time is carried but not validated (monotonicity, bounds) | Scheduler (M6) must own this | M6 |
-| A10 | Benchmark machine is a shared, unpinned laptop with 2–4× replicate dispersion | Only non-overlapping ranges are claimed | Pinned/dedicated Linux host (M9) |
-| A11 | Max service times of 4–93 ms on all engines | Hypothesised OS preemption; not verified | Measure with ETW/perf on a quiet host |
+| A10 | Benchmark machine is a shared laptop. M2 ran unpinned with 1.5–6.6× replicate dispersion; perf steps 1 and 2 were pinned to one CPU and are still noisy | M2 and perf step 1 claim only non-overlapping ranges; perf step 2 uses a paired sign test | Pinned/dedicated Linux host (M9) |
+| A11 | M2 (unpinned) worst service times per configuration: 4.9–1,343 ms ref, 0.45–626 ms pool_sparse, 1.6–93 ms pool_dense. In the pinned perf1 run, 49 of 54 configurations stay below 4 ms | Hypothesised OS preemption; not verified | Measure with ETW/perf on a quiet host |
 
 ## 7. Next step
 
-Done: `pool_hashed` measured; idempotency overhead measured, then removed by opt-in Sequenced mode
-(ADR-0009). Event emission made in-place (perf step 2). Next candidates, each to be measured
-before changing: id map cost (about 41 ns per find + erase + insert in isolation); re-measure all engines
-against the reference; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec,
-journal, replay).
+Done: `pool_hashed` measured; idempotency overhead measured, then reduced by opt-in Sequenced mode (ADR-0009);
+event emission made in-place (perf step 2); order id map made compact and at most 1/4 full (`6df2ceb`, ADR-0008
+amendment). The old map cost about 41 ns per find + erase + insert (from an isolated probe; raw output not
+stored); the end-to-end effect of the new one is being measured. Next: re-measure all engines against the
+reference; a quiet pinned Linux host for tighter ranges (A10). Then M3 (codec, journal, replay).
+
+## Corrections (2026-12-15)
+No results table changed. §4 said the venue layer is the dominant cost, gave 2.0–3.7 M ops/s for all pool books
+(pool_sparse on W2 is 0.0088) and gave 2–4× ranges. A11 gave 4–93 ms maxima for all engines. §3 gave 122 unit
+cases, which was true before the Sequenced tests. All now match the raw data or the source.

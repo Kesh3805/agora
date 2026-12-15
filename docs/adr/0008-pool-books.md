@@ -62,9 +62,27 @@ how to find the best price, and how to show that a faster book is still the *sam
     check the summary-bit invariant during descent and throw, which the oracle reports and shrinks.
 - Performance: see `docs/measurement/m2-engines.md` and its evidence bundle. The sparse vector index is
   measured to be **much slower than the reference** on W2 (~50k occupied levels per side, uniform placement).
-  In isolation, an insert plus erase at 50k entries costs ~362 µs on this machine. This is a published
+  In isolation, an insert plus erase at 50k entries costs ~362 µs on this machine
+  (from an isolated probe; raw output not stored). This is a published
   negative result, not something to tune around.
 - Dense books cost band-proportional memory even when nearly empty (about 5 MB for a 100k-tick band, see the
   memory table) and refuse bands over 2²² ticks.
 - Capacity is a hard bound everywhere: the venue rejects GTC orders at `max_resting_orders`, and the pool
   throws `logic_error` if that precondition is ever violated (it is never a silent drop).
+
+## Amendment (2026-12-15)
+The text above records the original decision. Since then:
+- **Three price indexes, four engines.** `HashedLevels` (`pool_hashed`) joined `DenseLevels` and `SparseLevels`: a
+  band-wide occupancy bitmap plus a price → level hash. The oracle and the handwritten traces now run the
+  reference, `pool_sparse`, `pool_dense` and `pool_hashed`.
+- **Order id map (`6df2ceb`).** It now has 16-byte slots (an invalid handle marks an empty slot, so no flag is
+  stored) and is at most ¼ full, instead of 24-byte slots at most ½ full. The venue's idempotency table keeps the
+  ½ bound.
+  - Reason: collisions, not hash arithmetic, dominated its cost (from an isolated probe; raw output not stored).
+  - Trade-off: more memory. At a capacity of 126,024 orders the table is 8.4 MB instead of 6.3 MB (computed from
+    slot size and count).
+  - Rejected: a single-multiply (Fibonacci) hash. Some id strides gave O(n) probes; a unit test guards against it.
+  - The end-to-end effect is being measured. No speed claim is made here.
+- **Oracle coverage (`6df2ceb`).** Until that commit the oracle's prices stayed inside one 64-tick bitmap word, so
+  the equivalence result above did not exercise crossings between bitmap words or summary levels. Five price
+  profiles now do.

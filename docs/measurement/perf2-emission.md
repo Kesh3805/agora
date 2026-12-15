@@ -5,6 +5,8 @@ identical checksums in every pair). Before: `bce7af7`. After: `7999dd6`. Release
 pinned to CPU 2. Probe sources: `experiments/probes/` (not part of the build).
 
 ## How the cost was found
+Every timing in this section is from an isolated probe; raw output not stored.
+
 1. **Hypothesis: cache misses dominate.** Tested by varying depth on the W1-10k price shape. Cancel cost was flat from
    500 to 10,000 resting orders (121-127 ns as timed), then 205 ns at 40k and 278 ns at 100k. So the hypothesis
    holds only for deep books; at 10k and below a fixed cost dominates.
@@ -18,9 +20,10 @@ pinned to CPU 2. Probe sources: `experiments/probes/` (not part of the build).
    | write the same event directly in the buffer | 4-5 |
    | id map find + erase + insert, capacity 13,524 | about 41 |
 
-   The in-place probe writes slightly fewer envelope fields than the real emitter, so 4-5 ns is a little
-   optimistic. A first version of this probe reported 0.2 ns because the compiler removed the work; it was
-   discarded and repeated with an optimization barrier.
+   The id map row is for the layout before `6df2ceb` (24-byte slots, at most 1/2 full). The in-place probe
+   writes slightly fewer envelope fields than the real emitter, so 4-5 ns is a little optimistic. A first
+   version of this probe reported 0.2 ns because the compiler removed the work; it was discarded and repeated
+   with an optimization barrier.
 
 Suspected mechanism: store-forwarding stalls when the copy reloads bytes just written by narrower stores.
 **Not verified** (no hardware counters available on this setup).
@@ -49,3 +52,7 @@ correction (p < 0.005) only the two 10/10 rows (W3 and W4, book boundary) remain
   ratios to the reference in `m2-engines.md` and `perf1-idempotency.md` describe the code **before** this change
   and must not be combined with these numbers.
 - Synthetic workloads, closed loop, shared laptop, one compiler.
+
+## Corrections (2026-12-15)
+No result changed. The probe timings are now marked as having no stored raw output, and the id map row as describing
+the layout before `6df2ceb`.
