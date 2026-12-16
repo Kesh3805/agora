@@ -91,6 +91,8 @@ agora_dataset_fixtures -> 2 datasets match their manifests and generate to the s
 All 7 CI builds pass on commit `d552648` ([run](https://github.com/Kesh3805/agora/actions/runs/49741908648)), so the
 datasets generate to the same bytes on Linux and macOS as on Windows, where they were made. Mutation check on that commit:
 75 of 75 injected bugs caught ([run](https://github.com/Kesh3805/agora/actions/runs/49741908710)).
+With the faster books: 83 of 83, commit `157e458` ([run](https://github.com/Kesh3805/agora/actions/runs/49775171084)), and all 7 CI
+builds pass on `d6e2b91` ([run](https://github.com/Kesh3805/agora/actions/runs/49775479366)).
 
 Read from console output; no log is stored. The venue never reduces an order in place and has no undisplayed trades, so
 `Reduce` and `Trade` messages are tested by hand only, not against the exchange.
