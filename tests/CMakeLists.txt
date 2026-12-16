@@ -4,7 +4,7 @@ target_link_libraries(agora_test_main PRIVATE agora_warnings)
 
 function(agora_test name)
   add_executable(${name} ${ARGN})
-  target_link_libraries(${name} PRIVATE agora_test_main agora_replay agora_reference agora_book agora_venue agora_core agora_warnings)
+  target_link_libraries(${name} PRIVATE agora_test_main agora_feed agora_replay agora_reference agora_book agora_venue agora_core agora_warnings)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -16,6 +16,8 @@ agora_test(agora_oracle_tests oracle/test_equivalence.cpp)
 agora_test(agora_property_tests property/test_properties.cpp)
 agora_test(agora_replay_tests replay/test_journal_format.cpp replay/test_recovery.cpp
   replay/test_directory.cpp replay/test_snapshot.cpp)
+
+agora_test(agora_feed_tests feed/test_feed.cpp)
 
 # Own main(): it starts itself again as the child process that gets killed.
 add_executable(agora_kill_tests replay/test_kill.cpp)

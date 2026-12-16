@@ -27,6 +27,10 @@ JOURNAL = "replay/src/journal.cpp"
 SNAP = "replay/src/snapshot.cpp"
 JEX = "replay/include/agora/replay/journaled_exchange.hpp"
 REPLAY = "replay/include/agora/replay/replayer.hpp"
+MD = "feed/src/market_data.cpp"
+MOLD = "feed/src/mold.cpp"
+REBUILD = "feed/src/reconstructor.cpp"
+HANDLER = "feed/src/handler.cpp"
 CRC = "core/include/agora/core/crc32c.hpp"
 
 # (name, file, original text (must occur exactly once), replacement)
@@ -73,8 +77,28 @@ MUTANTS = [
     ("snapshot-believes-its-name", JEX, "state.next_ingress_seq != covered + 1", "false"),
     ("snapshot-accepts-noncanonical", SNAP, "if (!std::equal(again.begin(), again.end(), bytes.begin(), bytes.end()))", "if (again.empty())"),
     ("recover-ignores-require", JOURNAL, "if (rep.last_ingress < opt.require_ingress)", "if (false)"),
+    ("mold-little-endian", MOLD, "v = (v << 8) | x;", "v = (v >> 8) | (std::uint64_t{x} << (8 * (b.size() - 1)));"),
+    ("mold-accepts-trailing-bytes", MOLD, "  if (!rest.empty()) return MoldStatus::TrailingBytes;\n", ""),
+    ("mold-accepts-seq-wrap", MOLD, "if (p.first_seq > std::numeric_limits<std::uint64_t>::max() - p.messages())", "if (false)"),
+    ("md-accepts-longer-message", MD, "if (bytes.size() != size)", "if (bytes.size() < size)"),
+    ("publish-shows-ioc-residual", MD, "if (why != CancelReason::UserRequested && why != CancelReason::SessionEnd) continue;", "(void)why;"),
+    ("publish-names-the-taker", MD, "m.order = e.other_order_id;", "m.order = e.order_id;"),
+    ("publish-trading-replace-as-one", MD, "if (!traded) {", "if (true) {"),
+    ("rebuild-replace-takes-old-side", REBUILD, "add(e.instrument, e.new_order, w.side, ", "add(e.instrument, e.new_order, opposite(w.side), "),
+    ("rebuild-joins-front-of-queue", REBUILD, "level.queue.push_back({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, std::prev(level.queue.end())});",
+     "level.queue.push_front({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, level.queue.begin()});"),
+    ("rebuild-ignores-excess-qty", REBUILD, "if (e.qty > open) return ApplyError::TooMuchQty;\n    take(it, e.qty);", "take(it, e.qty > open ? open : e.qty);"),
+    ("rebuild-forgets-level-total", REBUILD, "  level->second.total -= qty;\n", ""),
+    ("rebuild-ignores-instrument", REBUILD, "if (w.instrument != e.instrument) return ApplyError::WrongInstrument;", ""),
+    ("rebuild-trusts-snapshot-total", REBUILD, ".at(l.price).total != l.total_qty)", ".at(l.price).total < 0)"),
+    ("handler-skips-the-gap", HANDLER, "  if (p.first_seq > next_) {", "  if (p.first_seq > next_) next_ = p.first_seq;\n  if (p.first_seq > next_) {"),
+    ("handler-live-with-known-loss", HANDLER, "if (highest_ >= next_) return state_ = FeedState::Gapped;", ""),
+    ("handler-applies-repeats", HANDLER, "if (seq < next_) {", "if (seq + 1 < next_) {"),
+    ("handler-goes-on-when-invalid", HANDLER, "  if (state_ == FeedState::Invalid) return state_;\n", ""),
+    ("handler-accepts-old-snapshot", HANDLER, "if (covered_seq + 1 < next_) return false;", ""),
+    ("handler-hides-coverage-hole", HANDLER, "if (covered_seq + 1 != next_) new_range_ = true;", ""),
 ]
-SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests"]
+SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests", "agora_feed_tests"]
 
 
 def run_suite(exe: Path) -> str:
