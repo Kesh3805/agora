@@ -1,14 +1,14 @@
 # ADR-0011: Market data feed and reconstruction
 
-- Status: accepted for the synthetic feed; the ITCH decoder waits for its specification
+- Status: accepted (decisions 9-12 added the same day, once the ITCH document was available)
 - Date: 2026-12-16
 - Milestone: M4
 
 ## Context
 PRD FR-FEED asks for a synthetic feed, a documented ITCH 5.0 subset, and a reconstructor that applies observations
 without matching and refuses to claim more than it knows. The ITCH layouts must come from the pinned official document,
-never from memory. That document could not be fetched on 2026-12-16: the Nasdaq site presents a certificate this
-computer does not trust, and we do not bypass that.
+never from memory. The Nasdaq site presents a certificate this computer does not trust, which we do not bypass, so the
+owner supplied the file.
 
 ## Decision
 1. **Four separate layers:** framing (packets), decoder (bytes to `MdEvent`), reconstructor (`MdEvent` to book), and a
@@ -27,6 +27,15 @@ computer does not trust, and we do not bypass that.
    stream or our understanding of it is wrong, and we cannot tell how far that reaches.
 8. **The only ways forward** are the missing messages themselves, or a restart from a snapshot that states the sequence
    number it covers. Applied ranges are recorded as coverage, so later analysis can exclude the holes.
+9. **ITCH 5.0 is pinned** to the revision of April 28, 2023, SHA-256
+   `45e0531d1b4b3beb886e9618b2ab824a5aa9bda3a99c0dff03509306e68aacc3`. Every offset was read from the rendered pages,
+   because text extraction misaligned several tables. The supported subset: [matrix](../design/itch50-support.md).
+10. **Two steps for ITCH.** A parser without state returns all decoded fields as sent. A decoder with state turns them
+    into `MdEvent`, and keeps the symbol directory and the halts.
+11. **Three answers to a message:** understood and applied; understood and without effect on any book; or not understood,
+    which invalidates (7). A type is in the second group only if the document says what it is.
+12. **No restart from an image for ITCH.** An image holds books, but not the directory or the halts, so the result would
+    claim more than it knows. Only the missing messages close a gap.
 
 ## Alternatives considered
 - *Buffer packets that arrive after a gap:* fewer retransmissions, but needs a bounded buffer and its own failure rules.
@@ -42,4 +51,4 @@ computer does not trust, and we do not bypass that.
 - MoldUDP64 has no checksum. A flipped bit that still makes a possible message is applied.
 
 ## Evidence / how to revisit
-`tests/feed/`. Revisit 1 and 7 when the ITCH document is available.
+`tests/feed/`. Decisions 1 and 7 were reviewed against the ITCH document and stand. Revisit 12 with the GLIMPSE document.

@@ -53,9 +53,13 @@ void Reconstructor::take(std::unordered_map<OrderId, Where>::iterator it, Qty qt
 }
 
 ApplyError Reconstructor::apply(const MdEvent& e) {
+  if (e.kind == MdKind::List) {
+    if (const auto [it, is_new] = books_.try_emplace(e.instrument); is_new) it->second.session = e.session;
+    return ApplyError::None;
+  }
   const auto book = books_.find(e.instrument);
   if (book == books_.end()) return ApplyError::UnknownInstrument;
-  if (e.kind == MdKind::Trade) return ApplyError::None;  // no displayed order took part
+  if (e.kind == MdKind::Trade) return ApplyError::None;
   if (e.kind == MdKind::Status) {
     book->second.session = e.session;
     return ApplyError::None;
@@ -75,7 +79,7 @@ ApplyError Reconstructor::apply(const MdEvent& e) {
     if (const ApplyError err = add(e.instrument, e.new_order, w.side, e.price, e.qty, true); err != ApplyError::None)
       return err;
     take(orders_.find(e.order), open);
-  } else {  // Execute, Reduce
+  } else {  // Execute, ExecuteAt, Reduce
     if (e.qty > open) return ApplyError::TooMuchQty;
     take(it, e.qty);
   }

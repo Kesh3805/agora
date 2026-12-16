@@ -423,6 +423,32 @@ TEST_CASE("feed: the rebuilt books equal the exchange's after every command") {
               static_cast<unsigned long long>(kinds[MdKind::Replace]));
 }
 
+TEST_CASE("reconstructor: kinds from other sources; AGORA-MD refuses to write them") {
+  Reconstructor r(10);
+  MdEvent list = on_order(MdKind::List, 0);
+  list.session = SessionState::Closed;
+  CHECK(r.apply(add(1, Side::Buy, 100, 5)) == ApplyError::UnknownInstrument);
+  CHECK(r.apply(list) == ApplyError::None && r.session(1) == SessionState::Closed);
+  CHECK(r.apply(add(1, Side::Buy, 100, 5)) == ApplyError::None);
+  list.session = SessionState::Continuous;
+  CHECK(r.apply(list) == ApplyError::None);  // listed again: nothing changes
+  CHECK(r.session(1) == SessionState::Closed && ids(r, Side::Buy) == "100: 1x5; ");
+  MdEvent at = on_order(MdKind::ExecuteAt, 1, 2);
+  at.price = 99;
+  CHECK(r.apply(at) == ApplyError::None && ids(r, Side::Buy) == "100: 1x3; ");
+  MdEvent hidden = on_order(MdKind::Execute, 1, 2);
+  hidden.printable = false;
+  for (const MdEvent& e : {list, at, hidden}) {
+    bool threw = false;
+    try {
+      (void)bytes_of(e);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+}
+
 // ---- gaps and recovery -----------------------------------------------------
 
 TEST_CASE("handler: a lost packet stops the books, and the missing messages resume them") {

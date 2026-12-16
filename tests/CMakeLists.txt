@@ -17,7 +17,7 @@ agora_test(agora_property_tests property/test_properties.cpp)
 agora_test(agora_replay_tests replay/test_journal_format.cpp replay/test_recovery.cpp
   replay/test_directory.cpp replay/test_snapshot.cpp)
 
-agora_test(agora_feed_tests feed/test_feed.cpp)
+agora_test(agora_feed_tests feed/test_feed.cpp feed/test_itch.cpp)
 
 # The committed datasets match their manifests, and generate to the same bytes
 # on every platform.

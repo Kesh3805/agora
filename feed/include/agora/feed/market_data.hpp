@@ -19,8 +19,11 @@ enum class MdKind : std::uint8_t {
   Reduce = 3,   // order, qty: partly canceled, keeps its place
   Delete = 4,   // order: removed
   Replace = 5,  // order, new_order, price, qty: same side, back of the queue
-  Trade = 6,    // exec, price, qty: a trade that involved no displayed order
+  Trade = 6,    // exec, price, qty: a print that changes no book by itself
   Status = 7,   // session
+  // Not in AGORA-MD version 1; only from other sources:
+  ExecuteAt = 8,  // like Execute, at `price` instead of the order's own
+  List = 9,       // session: the instrument exists. No change if it does already
 };
 std::string_view to_string(MdKind k) noexcept;
 
@@ -36,6 +39,7 @@ struct MdEvent {
   Qty qty{};
   ExecId exec{};
   SessionState session{};
+  bool printable = true;  // false: counted again in a later Trade, so leave it out of volumes
   bool operator==(const MdEvent&) const = default;
 };
 
@@ -55,10 +59,12 @@ enum class MdDecode : std::uint8_t {
   Length,       // not exactly the length its kind has
   UnknownKind,  // may change state in a way we cannot know
   BadField,     // an id of zero, a quantity below 1, or an invalid enum
+  NoEffect,     // a good message that changes no book (never for AGORA-MD)
 };
 std::string_view to_string(MdDecode s) noexcept;
 
-void encode(const MdEvent& e, std::vector<std::uint8_t>& out);  // appends
+// Appends. Throws std::invalid_argument for what version 1 cannot express.
+void encode(const MdEvent& e, std::vector<std::uint8_t>& out);
 // On any status but Ok, `out` is untouched.
 [[nodiscard]] MdDecode decode(std::span<const std::uint8_t> bytes, MdEvent& out);
 

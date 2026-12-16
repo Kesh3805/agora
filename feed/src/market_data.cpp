@@ -1,6 +1,7 @@
 #include "agora/feed/market_data.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include "agora/core/canonical.hpp"
 
@@ -15,6 +16,8 @@ std::string_view to_string(MdKind k) noexcept {
     case MdKind::Replace: return "Replace";
     case MdKind::Trade: return "Trade";
     case MdKind::Status: return "Status";
+    case MdKind::ExecuteAt: return "ExecuteAt";
+    case MdKind::List: return "List";
   }
   return "?";
 }
@@ -25,6 +28,7 @@ std::string_view to_string(MdDecode s) noexcept {
     case MdDecode::Length: return "Length";
     case MdDecode::UnknownKind: return "UnknownKind";
     case MdDecode::BadField: return "BadField";
+    case MdDecode::NoEffect: return "NoEffect";
   }
   return "?";
 }
@@ -101,6 +105,8 @@ constexpr std::size_t size_of(MdKind k) noexcept {
     case MdKind::Replace: return kPrefix + 32;
     case MdKind::Trade: return kPrefix + 24;
     case MdKind::Status: return kPrefix + 1;
+    case MdKind::ExecuteAt:
+    case MdKind::List: break;
   }
   return 0;
 }
@@ -109,6 +115,7 @@ static_assert(size_of(MdKind::Replace) == kMaxMdBytes);
 }  // namespace
 
 void encode(const MdEvent& e, std::vector<std::uint8_t>& out) {
+  if (size_of(e.kind) == 0 || !e.printable) throw std::invalid_argument("not expressible in AGORA-MD 1");
   canonical::ByteWriter w;
   w.u8(static_cast<std::uint8_t>(e.kind));
   w.u32(e.instrument);
@@ -142,6 +149,8 @@ void encode(const MdEvent& e, std::vector<std::uint8_t>& out) {
       w.i64(e.qty);
       break;
     case MdKind::Status: w.u8(static_cast<std::uint8_t>(e.session)); break;
+    case MdKind::ExecuteAt:
+    case MdKind::List: break;  // refused above
   }
   out.insert(out.end(), w.bytes().begin(), w.bytes().end());
 }
@@ -189,6 +198,8 @@ MdDecode decode(std::span<const std::uint8_t> bytes, MdEvent& out) {
       e.session = static_cast<SessionState>(session);
       sane = is_valid(e.session);
       break;
+    case MdKind::ExecuteAt:
+    case MdKind::List: break;  // refused above
   }
   if (!ok) return MdDecode::Length;
   if (!sane) return MdDecode::BadField;

@@ -31,6 +31,7 @@ MD = "feed/src/market_data.cpp"
 MOLD = "feed/src/mold.cpp"
 REBUILD = "feed/src/reconstructor.cpp"
 HANDLER = "feed/src/handler.cpp"
+ITCH = "feed/src/itch.cpp"
 CRC = "core/include/agora/core/crc32c.hpp"
 
 # (name, file, original text (must occur exactly once), replacement)
@@ -97,6 +98,22 @@ MUTANTS = [
     ("handler-goes-on-when-invalid", HANDLER, "  if (state_ == FeedState::Invalid) return state_;\n", ""),
     ("handler-accepts-old-snapshot", HANDLER, "if (covered_seq + 1 < next_) return false;", ""),
     ("handler-hides-coverage-hole", HANDLER, "if (covered_seq + 1 != next_) new_range_ = true;", ""),
+    ("handler-restarts-any-decoder", HANDLER, "if (!decoder_->can_restart()) return false;", ""),
+    ("handler-believes-no-effect-always", HANDLER, "if (d.status != MdDecode::Ok && d.status != MdDecode::NoEffect)", "if (d.status == MdDecode::Length)"),
+    ("rebuild-list-resets-session", REBUILD, "books_.try_emplace(e.instrument); is_new)", "books_.try_emplace(e.instrument); is_new || true)"),
+    ("itch-little-endian", ITCH, "v = v << 8 | b[at + i];", "v |= std::uint64_t{b[at + i]} << (8 * i);"),
+    ("itch-accepts-longer-message", ITCH, "if (b.size() != length)", "if (b.size() < length)"),
+    ("itch-accepts-next-day", ITCH, "if (m.time >= kItchNsPerDay)", "if (m.time > kItchNsPerDay)"),
+    ("itch-max-price-off-by-one", ITCH, "return m.price <= kItchMaxPrice;", "return m.price < kItchMaxPrice;"),
+    ("itch-text-after-padding", ITCH, "(padding && c != ' ')", "(padding && c == 0)"),
+    ("itch-wrong-offset-replace-price", ITCH, "if (!price(31)) return bad(31);", "if (!price(30)) return bad(31);"),
+    ("itch-ignores-printable", ITCH, "e.printable = m.printable == 'Y';", ""),
+    ("itch-ignores-operational-halt", ITCH, "stock->second.trading && !stock->second.operational ?", "stock->second.trading ?"),
+    ("itch-halts-for-other-markets", ITCH, "if (m.market != 'Q') return {MdDecode::NoEffect, kNoOffset};", ""),
+    ("itch-symbol-moves", ITCH, "if (locates_.contains(m.stock)) return bad(1);", ""),
+    ("itch-ignores-symbol", ITCH, "stock == stocks_.end() || stock->second.symbol != m.stock)", "stock == stocks_.end())"),
+    ("itch-goes-on-after-the-end", ITCH, "if (ended_) return bad(0);", ""),
+    ("itch-empty-cross-is-a-trade", ITCH, "if (m.shares == 0) return {MdDecode::NoEffect, kNoOffset};", ""),
 ]
 SUITES = ["agora_unit_tests", "agora_oracle_tests", "agora_property_tests", "agora_replay_tests", "agora_feed_tests"]
 

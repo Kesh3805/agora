@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "agora/feed/decoder.hpp"
 #include "agora/feed/mold.hpp"
 #include "agora/feed/reconstructor.hpp"
 
@@ -26,7 +27,8 @@ struct FeedCounts {
   std::uint64_t packets = 0;
   std::uint64_t malformed_packets = 0;  // dropped whole; the gap shows with the next packet
   std::uint64_t other_session = 0;      // dropped
-  std::uint64_t messages = 0;           // applied
+  std::uint64_t messages = 0;           // applied, or understood and without effect
+  std::uint64_t no_effect = 0;          // of those, the latter
   std::uint64_t repeated = 0;           // already applied, skipped
   std::uint64_t gaps = 0;               // times a gap opened
 };
@@ -35,9 +37,12 @@ struct FeedCounts {
 // last_seq() + 1 on must be offered again.
 class FeedHandler {
  public:
-  // `first_seq`: the first message expected, at least 1.
+  // `first_seq`: the first message expected, at least 1. The messages are
+  // AGORA-MD, or what `decoder` reads; it must outlive the handler.
   FeedHandler(MoldSession session, std::uint64_t first_seq, Reconstructor books)
-      : session_(session), next_(first_seq), books_(std::move(books)) {
+      : FeedHandler(session, first_seq, std::move(books), agora_md()) {}
+  FeedHandler(MoldSession session, std::uint64_t first_seq, Reconstructor books, Decoder& decoder)
+      : session_(session), next_(first_seq), books_(std::move(books)), decoder_(&decoder) {
     if (first_seq == 0) throw std::invalid_argument("FeedHandler: sequence numbers start at 1");
   }
 
@@ -45,7 +50,7 @@ class FeedHandler {
 
   // Starts again from images that include every message up to `covered_seq`.
   // Refused, changing nothing, if they are older than what is already applied
-  // or contradict themselves.
+  // or contradict themselves, or if the decoder cannot start from an image.
   [[nodiscard]] bool restart(std::uint64_t covered_seq, const std::vector<Reconstructor::InstrumentImage>& images);
 
   FeedState state() const noexcept { return state_; }
@@ -64,6 +69,10 @@ class FeedHandler {
   const std::vector<Range>& coverage() const noexcept { return coverage_; }
 
  private:
+  static Decoder& agora_md() {
+    static AgoraMdDecoder d;  // has no state
+    return d;
+  }
   FeedState invalid(std::string why);
 
   MoldSession session_;
@@ -76,6 +85,7 @@ class FeedHandler {
   FeedCounts counts_;
   std::vector<Range> coverage_;
   Reconstructor books_;
+  Decoder* decoder_;
 };
 
 }  // namespace agora::feed

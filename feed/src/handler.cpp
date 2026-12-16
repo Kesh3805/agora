@@ -49,9 +49,13 @@ FeedState FeedHandler::on_packet(std::span<const std::uint8_t> packet) {
       continue;
     }
     MdEvent e;
-    if (const MdDecode d = decode(message, e); d != MdDecode::Ok)
-      return invalid("message " + std::to_string(seq) + " cannot be decoded: " + std::string(to_string(d)));
-    if (const ApplyError a = books_.apply(e); a != ApplyError::None)
+    const DecodeResult d = decoder_->decode(message, e);
+    if (d.status != MdDecode::Ok && d.status != MdDecode::NoEffect)
+      return invalid("message " + std::to_string(seq) + " cannot be decoded: " + std::string(to_string(d.status)) +
+                     (d.offset == kNoOffset ? "" : " at offset " + std::to_string(d.offset)));
+    if (d.status == MdDecode::NoEffect)
+      ++counts_.no_effect;
+    else if (const ApplyError a = books_.apply(e); a != ApplyError::None)
       return invalid("message " + std::to_string(seq) + " contradicts the book: " + std::string(to_string(a)));
     if (std::exchange(new_range_, false)) coverage_.push_back({seq, seq});
     coverage_.back().last = seq;
@@ -63,6 +67,7 @@ FeedState FeedHandler::on_packet(std::span<const std::uint8_t> packet) {
 }
 
 bool FeedHandler::restart(std::uint64_t covered_seq, const std::vector<Reconstructor::InstrumentImage>& images) {
+  if (!decoder_->can_restart()) return false;
   if (covered_seq + 1 < next_) return false;  // also true for the largest number, which wraps to 0
   if (books_.restore(images) != ApplyError::None) return false;
   if (covered_seq + 1 != next_) new_range_ = true;
