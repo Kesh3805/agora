@@ -27,6 +27,13 @@ class OrderIndex {
     return kNone;
   }
 
+  // For prefetching: fetches the slot, and later guesses the position without
+  // looking at the order. The guess may be wrong or kNone.
+  void prefetch(OrderId id) const noexcept { __builtin_prefetch(&slots_[home(hash(id))]); }
+  std::uint32_t guess(OrderId id) const noexcept {
+    return find(id, [id](std::uint32_t) { return id; });
+  }
+
   // Pre: `id` is absent.
   void insert(OrderId id, std::uint32_t at) {
     if ((size_ + 1) * 2 > slots_.size()) grow();

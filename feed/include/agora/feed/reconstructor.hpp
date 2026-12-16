@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -49,6 +50,11 @@ class Reconstructor {
   // On an error nothing has changed. The message contradicts the book, so the
   // caller must not go on applying.
   [[nodiscard]] ApplyError apply(const MdEvent& e);
+
+  // Asks the processor to load what applying these events will need. Changes
+  // nothing and believes nothing: the events may be wrong.
+  static constexpr std::size_t kMostAhead = 16;
+  void prefetch(std::span<const MdEvent> events) const noexcept;  // at most kMostAhead
 
   struct InstrumentImage {
     InstrumentId instrument{};

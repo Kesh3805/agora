@@ -113,6 +113,38 @@ ApplyError Reconstructor::apply(const MdEvent& e) {
   return ApplyError::None;
 }
 
+// One step of the chain slot -> order -> level -> price block for all events at
+// a time, so that the waits overlap.
+void Reconstructor::prefetch(std::span<const MdEvent> events) const noexcept {
+  std::uint32_t at[kMostAhead];
+  const auto on_order = [](const MdEvent& e) {
+    return e.kind == MdKind::Execute || e.kind == MdKind::ExecuteAt || e.kind == MdKind::Reduce || e.kind == MdKind::Delete ||
+           e.kind == MdKind::Replace;
+  };
+  for (const MdEvent& e : events) {
+    if (e.kind == MdKind::Add || on_order(e)) index_.prefetch(e.order);
+    if (e.kind == MdKind::Replace) index_.prefetch(e.new_order);
+  }
+  const auto ladder = [this](InstrumentId instrument, Side side, Price price) {
+    const auto book = books_.find(instrument);
+    if (book != books_.end()) (side == Side::Buy ? book->second.bids : book->second.asks).prefetch(key(side, price));
+  };
+  for (std::size_t i = 0; i < events.size(); ++i) {
+    const MdEvent& e = events[i];
+    at[i] = on_order(e) ? index_.guess(e.order) : kNone;
+    if (at[i] != kNone) __builtin_prefetch(&orders_[at[i]]);
+    if (e.kind == MdKind::Add) ladder(e.instrument, e.side, e.price);
+  }
+  for (std::size_t i = 0; i < events.size(); ++i)
+    if (at[i] != kNone) __builtin_prefetch(&levels_[orders_[at[i]].level]);
+  for (std::size_t i = 0; i < events.size(); ++i) {
+    if (at[i] == kNone) continue;
+    const Level& level = levels_[orders_[at[i]].level];
+    if (level.first == level.last) ladder(level.instrument, level.side, level.price);  // it may become empty
+    if (events[i].kind == MdKind::Replace) ladder(level.instrument, level.side, events[i].price);
+  }
+}
+
 ApplyError Reconstructor::restore(const std::vector<InstrumentImage>& images) {
   Reconstructor fresh(max_orders_);
   for (const InstrumentImage& in : images) {

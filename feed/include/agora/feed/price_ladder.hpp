@@ -25,11 +25,18 @@ class PriceLadder {
   // Where `key` is, or with value kNone where it belongs.
   Place find(Key key) const noexcept {
     if (order_.empty()) return {};
-    // The last block that starts at or below the key; the first one takes all smaller keys.
-    const std::size_t b = key >= starts_.back() ? order_.size() - 1 : below_or_at(starts_.data(), starts_.size(), key);
+    const std::size_t b = block_of(key);
     const Block& k = blocks_[order_[b]];
     const std::size_t i = lower(k.keys, k.n, key);
     return {b, i, i < k.n && k.keys[i] == key ? k.values[i] : kNone};
+  }
+
+  // Fetches the parts of the block that a search for `key` reads first.
+  void prefetch(Key key) const noexcept {
+    if (order_.empty()) return;
+    const Block& k = blocks_[order_[block_of(key)]];
+    __builtin_prefetch(&k.n);
+    for (const std::size_t i : {std::size_t{31}, std::size_t{47}, std::size_t{63}, std::size_t{95}}) __builtin_prefetch(&k.keys[i]);
   }
 
   // Pre: `p` is what find(key) just returned, with value kNone.
@@ -93,6 +100,11 @@ class PriceLadder {
     const std::size_t i = lower(starts, n, key);
     if (i < n && starts[i] == key) return i;
     return i > 0 ? i - 1 : 0;
+  }
+
+  // The last block that starts at or below the key; the first one takes all smaller keys. Pre: not empty.
+  std::size_t block_of(Key key) const noexcept {
+    return key >= starts_.back() ? order_.size() - 1 : below_or_at(starts_.data(), starts_.size(), key);
   }
 
   void add_block(std::size_t position, Key start) {

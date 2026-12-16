@@ -1,8 +1,12 @@
 #include "agora/feed/handler.hpp"
 
 #include <algorithm>
+#include <iterator>
 
 namespace agora::feed {
+
+// Below this many orders the books fit in a 1 MB cache, and prefetching only costs.
+static constexpr std::size_t kPrefetchFrom = 16'384;
 
 std::string_view to_string(FeedState s) noexcept {
   switch (s) {
@@ -43,24 +47,35 @@ FeedState FeedHandler::on_packet(std::span<const std::uint8_t> packet) {
   }
   auto blocks = p.blocks;
   std::span<const std::uint8_t> message;
-  for (std::uint64_t seq = p.first_seq; seq < after && next_message(blocks, message); ++seq) {
-    if (seq < next_) {
-      ++counts_.repeated;
-      continue;
+  std::uint64_t seq = p.first_seq;
+  for (; seq < after && seq < next_ && next_message(blocks, message); ++seq) ++counts_.repeated;
+  // A few messages are decoded ahead of the books, so that large books can be
+  // fetched from memory meanwhile. Applied and judged one by one, in order.
+  while (seq < after) {
+    MdEvent events[Reconstructor::kMostAhead];
+    DecodeResult results[Reconstructor::kMostAhead];
+    const auto good = [](const DecodeResult& d) { return d.status == MdDecode::Ok || d.status == MdDecode::NoEffect; };
+    std::size_t n = 0;
+    while (n < std::size(events) && next_message(blocks, message)) {
+      results[n] = decoder_->decode(message, events[n]);
+      if (!good(results[n++])) break;  // nothing after it will be applied
     }
-    MdEvent e;
-    const DecodeResult d = decoder_->decode(message, e);
-    if (d.status != MdDecode::Ok && d.status != MdDecode::NoEffect)
-      return invalid("message " + std::to_string(seq) + " cannot be decoded: " + std::string(to_string(d.status)) +
-                     (d.offset == kNoOffset ? "" : " at offset " + std::to_string(d.offset)));
-    if (d.status == MdDecode::NoEffect)
-      ++counts_.no_effect;
-    else if (const ApplyError a = books_.apply(e); a != ApplyError::None)
-      return invalid("message " + std::to_string(seq) + " contradicts the book: " + std::string(to_string(a)));
-    if (std::exchange(new_range_, false)) coverage_.push_back({seq, seq});
-    coverage_.back().last = seq;
-    next_ = seq + 1;
-    ++counts_.messages;
+    if (n == 0) break;  // cannot happen: parse() counted the messages
+    if (books_.order_count() >= kPrefetchFrom) books_.prefetch({events, n});
+    for (std::size_t i = 0; i < n; ++i, ++seq) {
+      const DecodeResult& d = results[i];
+      if (!good(d))
+        return invalid("message " + std::to_string(seq) + " cannot be decoded: " + std::string(to_string(d.status)) +
+                       (d.offset == kNoOffset ? "" : " at offset " + std::to_string(d.offset)));
+      if (d.status == MdDecode::NoEffect)
+        ++counts_.no_effect;
+      else if (const ApplyError a = books_.apply(events[i]); a != ApplyError::None)
+        return invalid("message " + std::to_string(seq) + " contradicts the book: " + std::string(to_string(a)));
+      if (std::exchange(new_range_, false)) coverage_.push_back({seq, seq});
+      coverage_.back().last = seq;
+      next_ = seq + 1;
+      ++counts_.messages;
+    }
   }
   if (highest_ >= next_) return state_ = FeedState::Gapped;
   return state_ = end_seen_ ? FeedState::Ended : FeedState::Live;

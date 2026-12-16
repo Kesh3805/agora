@@ -150,6 +150,7 @@ TEST_CASE("books: the fast ones do exactly what the simple ones do") {
       simple.add_instrument(i, SessionState::Continuous);
     }
     std::vector<MdEvent> known;  // how each order was added; some are gone
+    std::vector<MdEvent> ahead;
     OrderId next = 1;
     const auto price = [&]() -> Price {
       if (rng.below(500) == 0) return rng.below(2) ? checked::kMax : checked::kMin;
@@ -187,6 +188,11 @@ TEST_CASE("books: the fast ones do exactly what the simple ones do") {
         if (rng.below(50) != 0) e.instrument = old->instrument;
         e.new_order = e.kind == MdKind::Replace ? (rng.below(50) == 0 ? old->order : next++) : 0;
         e.price = price();
+      }
+      ahead.push_back(e);  // prefetched long before and after they make sense: no effect allowed
+      if (ahead.size() == Reconstructor::kMostAhead) {
+        fast.prefetch(ahead);
+        ahead.clear();
       }
       const ApplyError a = fast.apply(e), b = simple.apply(e);
       if (a != b) FAIL("seed " + std::to_string(seed) + " message " + std::to_string(n) + ": " + std::string(to_string(a)) +
