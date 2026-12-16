@@ -13,8 +13,9 @@ control benchmark. Three pool-based order books (dense, sparse and hashed price 
 event against the reference and benchmarked on synthetic workloads ([results and
 limits](docs/measurement/m2-engines.md)). A checksummed journal with crash recovery, snapshots and checked replay is
 tested against simulated power loss and real process kills, not against a real power cut ([cost](docs/measurement/m3-durability.md)). A synthetic
-market data feed can be rebuilt into books that match the exchange, with gaps detected; the ITCH decoder is not
-written yet. Everything else in the PRD is **not implemented yet** — see
+market data feed can be rebuilt into books that match the exchange, with gaps detected. A
+[documented subset](docs/design/itch50-support.md) of Nasdaq TotalView-ITCH 5.0 can be read; it has been tested on
+invented messages only, never on real data. Everything else in the PRD is **not implemented yet** — see
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Build and test
