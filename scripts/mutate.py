@@ -83,7 +83,7 @@ MUTANTS = [
     ("md-accepts-longer-message", MD, "if (bytes.size() != size)", "if (bytes.size() < size)"),
     ("publish-shows-ioc-residual", MD, "if (why != CancelReason::UserRequested && why != CancelReason::SessionEnd) continue;", "(void)why;"),
     ("publish-names-the-taker", MD, "m.order = e.other_order_id;", "m.order = e.order_id;"),
-    ("publish-trading-replace-as-one", MD, "if (!traded) {", "if (true) {"),
+    ("publish-trading-replace-as-one", MD, "if (!traded) {", "if (!traded || !events.empty()) {"),
     ("rebuild-replace-takes-old-side", REBUILD, "add(e.instrument, e.new_order, w.side, ", "add(e.instrument, e.new_order, opposite(w.side), "),
     ("rebuild-joins-front-of-queue", REBUILD, "level.queue.push_back({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, std::prev(level.queue.end())});",
      "level.queue.push_front({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, level.queue.begin()});"),

@@ -6,13 +6,15 @@ no claim of profitability.
 
 > Ambition is unlimited. Claims are bounded by evidence.
 
-**Current state (2026-12-15): M0 partial, M1, M2 and M3 complete.** A reference exchange (price-time
+**Current state (2026-12-16): M0 and M4 partial, M1, M2 and M3 complete.** A reference exchange (price-time
 priority; GTC, IOC, FOK, bounded market; cancel; replace; sessions; idempotent retries; explicit capacity
 limits) with handwritten trace tests, seeded property tests, an independent event auditor and a disclosed W0
 control benchmark. Three pool-based order books (dense, sparse and hashed price indexes) are checked event for
 event against the reference and benchmarked on synthetic workloads ([results and
 limits](docs/measurement/m2-engines.md)). A checksummed journal with crash recovery, snapshots and checked replay is
-tested against simulated power loss and real process kills, not against a real power cut ([cost](docs/measurement/m3-durability.md)). Everything else in the PRD is **not implemented yet** — see
+tested against simulated power loss and real process kills, not against a real power cut ([cost](docs/measurement/m3-durability.md)). A synthetic
+market data feed can be rebuilt into books that match the exchange, with gaps detected; the ITCH decoder is not
+written yet. Everything else in the PRD is **not implemented yet** — see
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Build and test
