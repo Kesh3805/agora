@@ -13,7 +13,7 @@ Legend: ✅ done and verified here · 🟡 partial / verified with stated limits
 | M1 | Complete reference exchange semantics and lifecycle | ✅ | Handwritten traces, property suite, invalid/capacity/overflow coverage, mutation check — all pass. |
 | M2 | Pool, dense/sparse optimized books, benchmark framework | ✅ | Equivalence vs reference on all seeds + traces (3 pool engines), 0 allocs/op proved by counter, 7/7 mutants detected, W0–W4 × 5 interleaved replicates all valid; W2 sparse negative result published. Limits: noisy shared machine (§4). |
 | M3 | Codec, journal, snapshot, replay | ✅ | Checked replay on 4 engines, crash at every simulated file operation, real process kills, corruption matrix, snapshot + tail (§3, M3 evidence); lesson 3 ✅. **Not claimed:** real power loss (simulated only); known limits in A12. |
-| M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | 🟡 | Done: MoldUDP64 framing, synthetic feed, reconstructor, gap handling, dataset registry, ITCH 5.0 subset ([matrix](docs/design/itch50-support.md)), decode+apply benchmark; see §3, M4 evidence. **Open:** lesson 4. |
+| M4 | Synthetic feed, documented ITCH 5.0 subset, reconstructor | ✅ | Done: MoldUDP64 framing, synthetic feed, reconstructor, gap handling, dataset registry, ITCH 5.0 subset ([matrix](docs/design/itch50-support.md)), decode+apply benchmark, owner-guide lesson 4; see §3, M4 evidence. Limits: A14 (no real Nasdaq data), A15 |
 | M5 | OMS, risk, ledger, local gateway | ⬜ | — |
 | M6 | Scheduler, agents, shadow fill models, educational strategies | ⬜ | — |
 | M7 | Python/CLI end-to-end workflows | ⬜ | — |
@@ -258,8 +258,8 @@ x86-64); see A3.
 Done: `pool_hashed` measured; idempotency overhead measured, then reduced by opt-in Sequenced mode (ADR-0009);
 event emission made in-place (perf step 2); order id map made compact (16-byte slots). Filling it at most 1/4
 was tried and reverted: slower at 100k resting orders ([perf3](docs/measurement/perf3-id-map.md)). All engines re-measured on Linux. M3
-done, with the limits in A12. M4 features are
-built and measured. Next: lesson 4, which closes M4.
+done, with the limits in A12. M4
+done, with the limits in A14 and A15. Next: M5 (order management, risk, ledger, local gateway), starting with a design draft.
 
 ## Corrections (2026-12-15)
 No results table changed. §4 said the venue layer is the dominant cost, gave 2.0–3.7 M ops/s for all pool books

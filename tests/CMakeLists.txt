@@ -19,6 +19,9 @@ agora_test(agora_replay_tests replay/test_journal_format.cpp replay/test_recover
 
 agora_test(agora_feed_tests feed/test_feed.cpp feed/test_itch.cpp feed/test_books.cpp)
 
+# The trace of lesson 4: fails if an undamaged feed ever shows a wrong book.
+add_test(NAME agora_feed_trace COMMAND agora_feed_trace)
+
 # The committed datasets match their manifests, and generate to the same bytes
 # on every platform.
 find_package(Python3 COMPONENTS Interpreter)

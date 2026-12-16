@@ -6,7 +6,7 @@ no claim of profitability.
 
 > Ambition is unlimited. Claims are bounded by evidence.
 
-**Current state (2026-12-16): M0 and M4 partial, M1, M2 and M3 complete.** A reference exchange (price-time
+**Current state (2026-12-16): M0 partial, M1 to M4 complete.** A reference exchange (price-time
 priority; GTC, IOC, FOK, bounded market; cancel; replace; sessions; idempotent retries; explicit capacity
 limits) with handwritten trace tests, seeded property tests, an independent event auditor and a disclosed W0
 control benchmark. Three pool-based order books (dense, sparse and hashed price indexes) are checked event for

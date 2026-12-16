@@ -628,3 +628,237 @@ do not transfer to other machines.
   honors a flush; why encoding is slow.
 - **Unimplemented:** deleting old chunks, streaming large chunks instead of loading them whole, protection against
   deliberately forged files, and the other limits in IMPLEMENTATION_STATUS A12. Market data (M4) and everything after it.
+
+---
+
+## Lesson 4 (M4): knowing what you do not know
+
+### 4.1 Market concepts
+
+**A feed is a story, and you rebuild the book from it.** The exchange does not send you its book. It sends what changed:
+an order was added, traded, reduced, deleted or replaced. If you apply every message in order, you hold the same book
+as the exchange, down to each order's place in the queue. Miss one, and you may hold a book that looks fine and is wrong.
+
+**A stale book is worse than no book.** Suppose the best ask was taken and you did not hear about it. You still see a
+cheap offer that is gone, so you "find" an opportunity exactly where you are blind. Research has the same trap: a
+backtest on a book with silent holes earns money from errors. So the important output of a feed handler is not the book.
+It is the answer to **may I believe this book right now?**
+
+**What the public sees, and what it does not.** In the trace below, src4 buys 7 and takes two resting orders. The feed
+reports two executions against `o1` and `o2`. It never says who bought, or that one order did both. The order src5 sends
+and loses at once (immediate or cancel) leaves no message at all. A feed shows *displayed* orders and trades, so two
+different markets can produce the same feed. That limits what any study of public data can claim.
+
+**A print is not a book change.** ITCH reports trades against hidden orders (type `P`) and auctions (`Q`). Shares
+changed hands, but no displayed order did, so the book stays as it is. Count them for volume, not for the book. An
+execution can also be marked not printable: it changes the book and must be left out of the volume, because it is
+counted again elsewhere. Mixing the two up gives a right book with wrong volumes, or the reverse.
+
+**A replace gives up your place.** A new price or size through replace means a new order at the back of the queue. A
+partial cancel (`X`) keeps the place. If you estimate queue position, which M6 and later will need, this difference is
+the whole game.
+
+### 4.2 Computer-science concepts
+
+**Layers, each with one question.** Framing: where does each message start, and what number has it? Decoder: what does
+it say? Books: can that be true of what I hold? Handler: may anyone believe the result? When ITCH arrived, only the
+decoder was new.
+
+**Datagrams promise nothing.** Feeds are usually multicast over UDP: one packet to many receivers, with no
+acknowledgment. Packets can be lost, repeated or overtaken. The sender adds sequence numbers so that the *receiver* can
+notice. MoldUDP64 numbers only the first message of a packet, and the rest are counted.
+
+**Silence is ambiguous.** If the last packet of the day is lost, nothing follows that could reveal it. So a quiet sender
+keeps saying "my next number is 10": a heartbeat. The end-of-session packet says the same. Both carry the *next*
+number, which is why loss at the very end shows too.
+
+**What to do after a gap.** Three honest choices: get the missing messages, start again from a snapshot, or stop. We stop
+at the gap. The book stays right *as of* the last applied message and is marked `Gapped`. Continuing "for the other
+orders" is not safe, because the missing message may have touched any of them. Skipping repeats by number is the same
+idea as idempotency in lesson 1: each message counts once, however often it arrives.
+
+**Three answers, not two.** A decoder can say: understood and applied; understood and irrelevant to the book; or *not
+understood*. The third must stop everything. "Ignore what I do not know" is a good rule for a web page and a bad one
+for a ledger, because the unknown message may have changed the book.
+
+**Nothing here proves the bytes are right.** MoldUDP64 has no checksum of its own. In our fuzz test 377,664 damaged ITCH
+messages were tried, and 258,963 of them, about two thirds, were still possible messages. Below us, Ethernet
+frames have a checksum and UDP can carry one, and they catch most damage. Our code can only notice a *contradiction*, such as executing more than is
+open, and perhaps much later.
+
+**Independence is the test.** The reconstructor shares no code with the engines and never matches. If it agrees with the
+exchange after every command, two different programs reached the same book. Had it used the engine's book, a shared bug
+would agree with itself. The same idea was used again when the books were rewritten for speed: the slow, obvious version
+became the reference for the fast one.
+
+**Deleting from an open-addressing table.** Colliding keys sit in the next free slots, and a search stops at the first
+empty one. If you just empty a slot, every key behind it in that run becomes invisible. So `OrderIndex::erase` moves
+later entries back into the hole, but only those whose home slot allows it.
+
+**Sorted blocks.** A sorted array is quick to search and slow to insert into; a tree is the reverse, because every step
+waits for memory. `PriceLadder` keeps blocks of at most 128 sorted prices, and a sorted list of where each block starts.
+An insert moves part of one block only. Asks are stored as `~price`, so that for both sides the best price is the
+largest key. Why not `-price`? Because the smallest 64-bit integer has no negative.
+
+**Overlapping the waits.** A load from main memory takes far longer than an addition, but a processor can wait for
+several at once. One message at a time is a chain: slot, then order, then price level, each address known only after the
+last load. A packet holds about 40 messages, so we run the first step for 16 of them, then the second step, and so on.
+
+### 4.3 What exists now (reading order, about 60 minutes)
+
+1. `feed/include/agora/feed/market_data.hpp`: `MdKind`, everything a feed can say. Then `publish` in
+   `feed/src/market_data.cpp`: what the public is *not* told.
+2. `feed/include/agora/feed/mold.hpp`: the packet layout, in nine lines of comment.
+3. `feed/src/handler.cpp`, `on_packet`: the heart of this milestone. For each `return`, say what the receiver may believe.
+4. `feed/src/reconstructor.cpp`: `add`, `take`, `apply`. Why does a replace add the new order *before* removing the old one?
+5. `feed/include/agora/feed/order_index.hpp` (`erase`) and `price_ladder.hpp` (`find`, `insert`, `split`).
+6. `docs/design/itch50-support.md`, then `ItchDecoder::decode` in `feed/src/itch.cpp`: what state must a decoder keep?
+7. `tests/feed/test_feed.cpp`, "a channel that loses, repeats and reorders never yields a wrong book"; then
+   `tests/feed/test_books.cpp`.
+8. `docs/adr/0011-market-data-feed.md`, `docs/adr/0012-flat-books-for-the-feed.md` and
+   `docs/measurement/perf4-feed-books.md`.
+
+### 4.4 A real trace
+
+```sh
+build/release/tools/agora_feed_trace
+```
+
+Seven commands, and what the public is told:
+
+```
+src1 sells 5 @ 101
+    message 1: ADD o1 SELL 5@101
+src2 sells 4 @ 101
+    message 2: ADD o2 SELL 4@101
+src3 bids 3 @ 99
+    message 3: ADD o3 BUY 3@99
+src4 buys 7 @ 101
+    message 4: EXECUTE o1 5 (x1)
+    message 5: EXECUTE o2 2 (x2)
+src5 buys 2 @ 100, immediate or cancel
+    nothing is published
+src2 moves its order to 2 @ 102
+    message 6: REPLACE o2 -> o6 2@102
+src3 moves its bid to 3 @ 102
+    message 7: DELETE o3
+    message 8: EXECUTE o6 2 (x3)
+    message 9: ADD o7 BUY 1@102
+```
+
+The last two commands are both replaces. The first only rests, so it is published as one replace. The second trades, so
+the public sees a deletion, an execution and what is left over as a new order.
+
+The messages travel in six packets and an end-of-session packet (`E`). Packet 3 is overtaken by packet 4, and packet 5
+arrives twice:
+
+```
+1   Live    applied up to 1 of 1 known   bids -  asks 101: o1x5;
+2   Live    applied up to 2 of 2 known   bids -  asks 101: o1x5 o2x4;
+4   Gapped  applied up to 2 of 5 known   bids -  asks 101: o1x5 o2x4;
+3   Gapped  applied up to 3 of 5 known   bids 99: o3x3;  asks 101: o1x5 o2x4;
+4   Live    applied up to 5 of 5 known   bids 99: o3x3;  asks 101: o2x2;
+5   Live    applied up to 6 of 6 known   bids 99: o3x3;  asks 102: o6x2;
+5   Live    applied up to 6 of 6 known   bids 99: o3x3;  asks 102: o6x2;
+6   Live    applied up to 9 of 9 known   bids 102: o7x1;  asks -
+E   Ended   applied up to 9 of 9 known   bids 102: o7x1;  asks -
+```
+
+Look at the fourth line. Packet 3 has arrived, yet the state is still `Gapped`: packet 4 was not kept, and the handler
+remembers that messages 4 and 5 exist. `Live` would have been a lie.
+
+Now flip **one bit** in packet 3, in the quantity (`agora_feed_trace 1 2 3q 4 5 6 E`):
+
+```
+3q  Live    applied up to 3 of 3 known   bids 99: o3x2;  asks 101: o1x5 o2x4;   <- NOT the exchange's book
+4   Live    applied up to 5 of 5 known   bids 99: o3x2;  asks 101: o2x2;   <- NOT the exchange's book
+5   Live    applied up to 6 of 6 known   bids 99: o3x2;  asks 102: o6x2;   <- NOT the exchange's book
+6   Live    applied up to 9 of 9 known   bids 102: o7x1;  asks -
+E   Ended   applied up to 9 of 9 known   bids 102: o7x1;  asks -
+```
+
+**The state says `Live` and the book is wrong.** Then `o3` is deleted, the error goes with it, and nothing is left to
+find. The tool can mark these lines only because it also has the exchange's book. A real receiver does not. `Live`
+means "no message is known to be missing". It does not mean "every byte was right". This is a documented limit
+(IMPLEMENTATION_STATUS A15), and the reason the layers below must have checksums.
+
+### 4.5 Design rationale
+
+- **Why stop the whole channel after an impossible message?** It proves that the sender, the bytes or our understanding is
+  wrong. Nothing limits that to one instrument.
+- **Why not keep packets that arrive after a gap?** It would save retransmissions, and it needs a bounded buffer with its own
+  failure rules. No measured workload asks for it yet.
+- **Why two steps for ITCH?** The parser returns the fields exactly as sent and has no state, so it can be tested against
+  the document byte by byte. Interpretation, with the symbol directory and the halts, is a separate and smaller problem.
+- **Why no restart from a snapshot for ITCH?** A book image does not contain the directory or the halts, so the result would
+  claim more than it knows. Nasdaq's snapshot service has its own document, which we have not read.
+- **Why may our own format not be called ITCH?** It is simpler, so it never meets the cases that make ITCH hard. Calling it
+  ITCH would be a false claim about what was tested.
+- **Why keep prices sorted if a hash would be faster?** A book that cannot name its best price is not useful. Dropping that
+  would win the benchmark by removing a feature.
+
+### 4.6 Results (verified: raw data in `experiments/runs/20261216T1*-feed/`)
+
+Rented virtual machine, one thread, one instrument, synthetic messages in memory. Full feed, million messages per
+second, median of 10 processes. The target is 5.
+
+| Workload | First books | Current books | Target |
+|---|---:|---:|---|
+| w1-10k | 7.3 | 14.0 | met |
+| w1-100k | 4.1 | 9.7 | met |
+| w2-100k, about 50,000 price levels a side | 1.6 | 4.95 | narrowly missed |
+
+(Our own format. ITCH is slower on every workload here: 11.8, 8.6 and 4.82 now. The two columns come from different runs on a
+machine whose speed drifts; the paired ratios are in `perf4-feed-books.md`.)
+
+- **The guess was wrong.** Memory allocation looked like the cause of the slow books. A profile showed 9 to 18% for
+  allocation, and 71 to 80% for finding orders and prices. Pools alone would have fixed the smallest part.
+- **Two predictions failed, and are reported.** Prefetching was predicted to pass 5 M/s on w2-100k and reached 4.95. A
+  refinement meant to help small books made them 6 to 8% slower, and was removed.
+- The 20 M/s stretch goal allows 50 ns per message. Decoding alone takes about 35 ns (47 for ITCH).
+
+### 4.7 Independent exercises (do these without AI assistance)
+
+1. **Be the handler.** For each list of arrivals, write down the final state, "applied up to", and what is missing. Then
+   run `build/release/tools/agora_feed_trace` with it.
+   a) `1 2 3 4 E` b) `1 2 3 4 5` c) `6 1 2 3 4 5` d) `1 2 3s 4 3 4` e) `1 2 3 4k 5 4` f) `1 2 4k 3 4` g) `1q 2 3 4 5 6 E`
+   (`s` cuts a byte, `k` damages the kind, `q` the quantity.) In b), packet 6 was sent and lost. What does the
+   receiver know? Why do e) and f) end differently, although the same damaged packet arrives in both?
+2. **Read the bytes.** The tool prints packet 1 in hex. Mark every field by hand, with its byte order. There are two byte
+   orders in this packet: which layer uses which? Then write the 20 bytes of packet `E` yourself.
+3. **Two copies of one feed.** Exchanges often send every packet twice, on separate routes A and B. Use the trace tool to
+   show one arrival order in which a loss on A is invisible, and one in which the handler is `Gapped` for a while. Which
+   change to the handler would shorten that time?
+4. **Mutation.** In `FeedHandler::on_packet`, delete `if (highest_ >= next_) return state_ = FeedState::Gapped;`. Predict
+   the output for `1 2 4 3 4` and for `1 2 3 4 E`, and which tests fail. Verify, then revert.
+5. **A cheap alarm.** `agora_feed_trace 1 2 3 4 5q 6 E` ends with a bid of 102 and an ask of 102. Design a check that
+   notices. When may it run, what would it miss, and why should it be an alarm and not a repair?
+6. **Plan the next speedup.** At 4.95 M/s a w2-100k message takes about 202 ns, and decoding about 35 of them. How fast
+   would the full feed be if decoding cost nothing? And if the rest became twice as fast? What does that tell you
+   about where to work?
+
+### 4.8 Oral defense questions
+
+1. What exactly does `Live` promise, and what does it not promise?
+2. Why does nothing after a gap get applied, even for other instruments?
+3. Why do heartbeats carry the *next* sequence number instead of the last one sent?
+4. A message type is unknown to your decoder. Why not skip it? When is skipping right?
+5. What can two people who watch the same public feed never find out about the traders?
+6. A trade against a hidden order and an execution marked not printable: what does each do to the book and to the volume?
+7. Why does the reconstructor never match orders, even if the book looks crossed?
+8. Your feed has no checksum. How can a flipped bit be noticed, and how can it never be noticed?
+9. Why is it evidence that the reconstructor agrees with the exchange? What would that evidence still miss?
+10. Explain deletion in an open-addressing table. What goes wrong if you only mark the slot empty?
+11. Prefetching helped on w2-100k (about 50,000 price levels a side) and not on w1-100k (about 890). Suggest why, and
+    say how you would test your explanation.
+12. Someone says "AGORA supports Nasdaq ITCH 5.0 at 12 million messages per second". Correct every part of that sentence.
+
+### 4.9 Status labels
+
+- **Verified (here):** rebuilt books equal the exchange's in 35,003 comparisons (own format) and 36,404 (ITCH); no wrong
+  book in 9,869 comparisons on a channel with loss, repeats and reordering; fast and simple books agree on 360,000
+  messages; 83 of 83 injected bugs caught; the trace above, and the answers marked so.
+- **Uncertain:** agreement with real Nasdaq data, because none was read; speed with many instruments; whether w2-100k
+  reaches 5 M/s on a quiet machine.
+- **Unimplemented:** any network code, retransmission requests, A/B feed handling beyond what exercise 3 shows, buffering
+  after a gap, snapshots for ITCH, Nasdaq's other transports and file format. Everything from M5 on.
