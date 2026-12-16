@@ -30,6 +30,8 @@ REPLAY = "replay/include/agora/replay/replayer.hpp"
 MD = "feed/src/market_data.cpp"
 MOLD = "feed/src/mold.cpp"
 REBUILD = "feed/src/reconstructor.cpp"
+INDEX = "feed/include/agora/feed/order_index.hpp"
+LADDER = "feed/include/agora/feed/price_ladder.hpp"
 HANDLER = "feed/src/handler.cpp"
 ITCH = "feed/src/itch.cpp"
 CRC = "core/include/agora/core/crc32c.hpp"
@@ -85,13 +87,21 @@ MUTANTS = [
     ("publish-shows-ioc-residual", MD, "if (why != CancelReason::UserRequested && why != CancelReason::SessionEnd) continue;", "(void)why;"),
     ("publish-names-the-taker", MD, "m.order = e.other_order_id;", "m.order = e.order_id;"),
     ("publish-trading-replace-as-one", MD, "if (!traded) {", "if (!traded || !events.empty()) {"),
-    ("rebuild-replace-takes-old-side", REBUILD, "add(e.instrument, e.new_order, w.side, ", "add(e.instrument, e.new_order, opposite(w.side), "),
-    ("rebuild-joins-front-of-queue", REBUILD, "level.queue.push_back({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, std::prev(level.queue.end())});",
-     "level.queue.push_front({id, qty});\n  orders_.emplace(id, Where{instrument, side, price, level.queue.begin()});"),
-    ("rebuild-ignores-excess-qty", REBUILD, "if (e.qty > open) return ApplyError::TooMuchQty;\n    take(it, e.qty);", "take(it, e.qty > open ? open : e.qty);"),
-    ("rebuild-forgets-level-total", REBUILD, "  level->second.total -= qty;\n", ""),
-    ("rebuild-ignores-instrument", REBUILD, "if (w.instrument != e.instrument) return ApplyError::WrongInstrument;", ""),
-    ("rebuild-trusts-snapshot-total", REBUILD, ".at(l.price).total != l.total_qty)", ".at(l.price).total < 0)"),
+    ("rebuild-replace-takes-old-side", REBUILD, "e.new_order, level.side, ", "e.new_order, opposite(level.side), "),
+    ("rebuild-joins-front-of-queue", REBUILD, "orders_[at] = {id, qty, level.last, kNone, l};\n  (level.last == kNone ? level.first : orders_[level.last].next) = at;\n  level.last = at;",
+     "orders_[at] = {id, qty, kNone, level.first, l};\n  (level.first == kNone ? level.last : orders_[level.first].prev) = at;\n  level.first = at;"),
+    ("rebuild-keeps-empty-level", REBUILD, "if (level.first == kNone) {", "if (level.first == kNone && level.side == Side::Buy) {"),
+    ("rebuild-loses-back-link", REBUILD, "  (o.next == kNone ? level.last : orders_[o.next].prev) = o.prev;\n", "  if (o.next == kNone) level.last = o.prev;\n"),
+    ("rebuild-best-price-last", REBUILD.replace("src/reconstructor.cpp", "include/agora/feed/reconstructor.hpp"), "? price : ~price;", "? ~price : price;"),
+    ("index-trusts-the-hash", INDEX, "slots_[i].hash == h && id_of(slots_[i].at) == id", "slots_[i].hash == h"),
+    ("index-erase-leaves-a-hole", INDEX, "if (from_home < ((i - hole) & mask_)) continue;", "continue;"),
+    ("index-erase-ignores-home", INDEX, "if (from_home < ((i - hole) & mask_)) continue;", ""),
+    ("ladder-first-start-stays", LADDER, "    if (key < starts_[p.block]) starts_[p.block] = key;\n", ""),
+    ("ladder-split-wrong-half", LADDER, "if (key >= starts_[p.block + 1]) {", "if (key > starts_[p.block + 1] + 1) {"),
+    ("rebuild-ignores-excess-qty", REBUILD, "if (e.qty > open) return ApplyError::TooMuchQty;\n    take(book->second, at, e.qty);", "take(book->second, at, e.qty > open ? open : e.qty);"),
+    ("rebuild-forgets-level-total", REBUILD, "  level.total -= qty;\n", ""),
+    ("rebuild-ignores-instrument", REBUILD, "if (level.instrument != e.instrument) return ApplyError::WrongInstrument;", ""),
+    ("rebuild-trusts-snapshot-total", REBUILD, "levels_[level].total != l.total_qty)", "levels_[level].total < 0)"),
     ("handler-skips-the-gap", HANDLER, "  if (p.first_seq > next_) {", "  if (p.first_seq > next_) next_ = p.first_seq;\n  if (p.first_seq > next_) {"),
     ("handler-live-with-known-loss", HANDLER, "if (highest_ >= next_) return state_ = FeedState::Gapped;", ""),
     ("handler-applies-repeats", HANDLER, "if (seq < next_) {", "if (seq + 1 < next_) {"),
