@@ -1,0 +1,8 @@
+Copied by hand from the terminal. Commit dcf3e7a, same rented machine as the benchmarks. The samples themselves were not kept.
+The timer asked for 1 ms; far fewer samples arrived, so treat w1-10k and w1-100k as good to a few percent at best.
+w1-10k levels bid 175 ask 171 resting 10200
+w1-10k.pc 280 samples {'order index (unordered_map)': '36%', 'price levels (map)': '35%', 'malloc/free (libc)': '18%', 'other': '10%', 'queue (list)': '1%'}
+w1-100k levels bid 894 ask 876 resting 102000
+w1-100k.pc 437 samples {'price levels (map)': '42%', 'order index (unordered_map)': '38%', 'other': '10%', 'malloc/free (libc)': '9%', 'queue (list)': '1%'}
+w2-100k levels bid 50154 ask 49869 resting 101999
+w2-100k.pc 2223 samples {'price levels (map)': '55%', 'order index (unordered_map)': '23%', 'malloc/free (libc)': '17%', 'other': '4%', 'queue (list)': '0%'}

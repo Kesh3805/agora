@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T101227Z-feed",
+  "started_utc": "2026-12-16T10:12:27.620562+00:00",
+  "finished_utc": "2026-12-16T10:15:37.783549+00:00",
+  "git_revision": "8a750768f1a5fbfc933290ba582addc92e303e08-dirty",
+  "source_tree_sha256": "c9e10dc8fbb30d67076f0e81a4d78030b25aafcc1cf5e5a08bc1e5dafb6f6a67",
+  "machine": "Rented virtual machine, 4 vCPU, shared with unknown neighbours",
+  "cpu": "AMD EPYC",
+  "os": "Linux-6.18.60-instabox-x86_64-with-glibc2.41",
+  "pinning": "taskset -c 2",
+  "replicates": 10,
+  "order_seed": 20261216,
+  "workload_seed": 1001,
+  "build": "Release, GNU 14.2.0, -O3 -DNDEBUG",
+  "failures": [],
+  "before_revision": "ca316c6",
+  "binary_sha256": {
+    "after": "101f4899a360498988ffa959ceafa336ad1cbe280fea4268eeecacb8d4efa9b4",
+    "before": "3d823999530d46520bcbfcb2239f20f175907a55b67b186024363ad0fd0116b4"
+  }
+}

@@ -14,7 +14,7 @@ event against the reference and benchmarked on synthetic workloads ([results and
 limits](docs/measurement/m2-engines.md)). A checksummed journal with crash recovery, snapshots and checked replay is
 tested against simulated power loss and real process kills, not against a real power cut ([cost](docs/measurement/m3-durability.md)). A synthetic
 market data feed can be rebuilt into books that match the exchange, with gaps detected
-([speed](docs/measurement/m4-feed.md)). A
+([speed](docs/measurement/perf4-feed-books.md)). A
 [documented subset](docs/design/itch50-support.md) of Nasdaq TotalView-ITCH 5.0 can be read; it has been tested on
 invented messages only, never on real data. Everything else in the PRD is **not implemented yet** — see
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).

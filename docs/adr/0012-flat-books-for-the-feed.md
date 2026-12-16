@@ -7,7 +7,7 @@
 ## Context
 The reconstructor used `std::map` (price levels), `std::list` (queues) and `std::unordered_map` (order index). It misses
 the 5 M messages/s hypothesis with about 100,000 resting orders ([m4-feed](../measurement/m4-feed.md)). A sampling
-profile of `apply` on the same machine (raw samples were not kept, only these shares):
+profile of `apply` on the same machine (`experiments/runs/20261216-feed-profile/`):
 
 | Workload | Price levels | Order index | malloc/free | Rest |
 |---|---|---|---|---|
@@ -30,6 +30,9 @@ So allocation, the cause suspected first, is the smallest of the three. Pooling 
    evidence, and a shared bug would not show.
 6. **The old books stay as the test reference** (`tests/support/simple_books.hpp`). They are too simple to be
    wrong in the same way. Interface, checks and their order do not change.
+7. **The handler decodes up to 16 messages ahead** within a packet. From 16,384 orders on it asks the processor to load what
+   they will need. (Added after decisions 1-6 were measured.) Messages are still applied and judged one at a time, in
+   order. A decoder may have read past a message that the books refuse; the channel is invalid then anyway.
 
 ## Predictions, written before any measurement
 `apply` at least 2x faster on every workload, at least 3x on w2-100k. Full feed above 5 M/s on w1-100k. On w2-100k
@@ -52,4 +55,5 @@ Rule: a difference counts if all 10 pairs agree and the median ratio is outside 
 - At most 2^31 - 1 orders can rest at once; a higher limit is lowered to that.
 
 ## Evidence / how to revisit
-`tests/feed/test_books.cpp`; results in `docs/measurement/perf4-feed-books.md`.
+`tests/feed/test_books.cpp`; results, including what failed, in [perf4](../measurement/perf4-feed-books.md).
+Revisit 7 if it costs more than it gives on a workload that matters.

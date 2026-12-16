@@ -78,11 +78,12 @@ Costs: [m3-durability](docs/measurement/m3-durability.md).
 ### M4 evidence so far (2026-12-16, branch `m4-feed`)
 
 ```text
-agora_feed_tests -> 31 test case(s) run, 0 failed
+agora_feed_tests -> 35 test case(s) run, 0 failed
   rebuilt books equal the exchange's: 35003 comparisons over 24 seeds (16726 adds, 10642 executions, 5174 replaces)
   lossy channel: 583 gaps, 521 refilled, 570 restarts, 9869 comparisons, 0 wrong books
   ITCH: hand-written fixture for all 23 message types in the document; every truncation and extension refused
   ITCH books equal the exchange's: 36404 comparisons over 24 seeds
+  fast books do exactly what the simple ones do: 360000 messages, 187000 of them refused by both, up to 1547 levels a side
   ITCH fuzz: 377664 damaged messages: 258963 were still possible messages, 118701 refused
 agora_dataset_fixtures -> 2 datasets match their manifests and generate to the same bytes
 ```
@@ -94,9 +95,10 @@ datasets generate to the same bytes on Linux and macOS as on Windows, where they
 Read from console output; no log is stored. The venue never reduces an order in place and has no undisplayed trades, so
 `Reduce` and `Trade` messages are tested by hand only, not against the exchange.
 
-Decode+apply speed on Linux (450 measurements, all valid; [m4-feed](docs/measurement/m4-feed.md)): the 5 M messages/s
-hypothesis is **met with about 10,000 resting orders** (medians 6.7 to 8.1 M/s) and **missed with about 100,000**
-(0.86 to 3.06 M/s). The 20 M/s stretch is missed everywhere. Updating the books is the bottleneck, not decoding.
+Decode+apply speed on Linux ([perf4](docs/measurement/perf4-feed-books.md), 2,700 measurements, all valid; first
+version: [m4-feed](docs/measurement/m4-feed.md)): after replacing the books (ADR-0012) the 5 M messages/s hypothesis is
+**met on four of five workloads** (medians 8.6 to 14.0 M/s) and **narrowly missed on w2-100k**, about 50,000 price levels a
+side (4.95 and 4.82 M/s). The 20 M/s stretch is missed everywhere. The old books are now the test reference.
 
 ### What the M1 tests cover
 

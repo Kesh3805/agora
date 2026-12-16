@@ -1,5 +1,7 @@
 # What reading the feed costs
 
+*These are the first books. They have been replaced since; for current speeds see [perf4](perf4-feed-books.md).*
+
 Commit `dcf3e7a`. `scripts/bench_feed.py --replicates 10 --pin 2`. Rented virtual machine: 4 vCPU, Debian 13, GCC 14.2,
 shared with unknown neighbours. One thread, one instrument, packets already in memory. 10 processes per workload in
 shuffled order; all 450 measurements valid. "Valid" means the decoded events are the published ones and, where books
@@ -58,7 +60,7 @@ because its messages are shorter here, so compare the two formats per message, n
   message than AGORA-MD. On the 100k books that difference disappears in the noise.
 - The books here are `std::map`, `std::list` and `std::unordered_map`, and allocate 1.2 to 1.7 times per message;
   decoding never allocates. They were written to be simple and to share no code with the engines. That allocation and
-  cache misses explain the slow 100k books is likely, but it was not measured.
+  cache misses explain the slow 100k books was a guess. A later profile refuted half of it: allocation was the smallest part ([perf4](perf4-feed-books.md)).
 - The 100k results vary a lot between processes (up to 1.7 times from lowest to highest for full), on a machine whose
   neighbours are unknown. Small differences there mean nothing.
 - Nothing was tuned for this run or after it. A faster book would need the same checks against the exchange.
