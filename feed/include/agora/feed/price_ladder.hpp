@@ -33,7 +33,7 @@ class PriceLadder {
 
   // Fetches the parts of the block that a search for `key` reads first.
   void prefetch(Key key) const noexcept {
-    if (order_.empty()) return;
+    if (order_.size() <= 8) return;  // 12 KB: in cache anyway
     const Block& k = blocks_[order_[block_of(key)]];
     __builtin_prefetch(&k.n);
     for (const std::size_t i : {std::size_t{31}, std::size_t{47}, std::size_t{63}, std::size_t{95}}) __builtin_prefetch(&k.keys[i]);

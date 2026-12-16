@@ -51,17 +51,20 @@ FeedState FeedHandler::on_packet(std::span<const std::uint8_t> packet) {
   for (; seq < after && seq < next_ && next_message(blocks, message); ++seq) ++counts_.repeated;
   // A few messages are decoded ahead of the books, so that large books can be
   // fetched from memory meanwhile. Applied and judged one by one, in order.
+  MdEvent events[Reconstructor::kMostAhead];
+  DecodeResult results[Reconstructor::kMostAhead];
   while (seq < after) {
-    MdEvent events[Reconstructor::kMostAhead];
-    DecodeResult results[Reconstructor::kMostAhead];
+    const bool large = books_.order_count() >= kPrefetchFrom;
+    const std::size_t most = large ? std::size(events) : 1;
     const auto good = [](const DecodeResult& d) { return d.status == MdDecode::Ok || d.status == MdDecode::NoEffect; };
     std::size_t n = 0;
-    while (n < std::size(events) && next_message(blocks, message)) {
+    while (n < most && next_message(blocks, message)) {
+      events[n] = MdEvent{};
       results[n] = decoder_->decode(message, events[n]);
       if (!good(results[n++])) break;  // nothing after it will be applied
     }
     if (n == 0) break;  // cannot happen: parse() counted the messages
-    if (books_.order_count() >= kPrefetchFrom) books_.prefetch({events, n});
+    if (large) books_.prefetch({events, n});
     for (std::size_t i = 0; i < n; ++i, ++seq) {
       const DecodeResult& d = results[i];
       if (!good(d))
