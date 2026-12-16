@@ -1,3 +1,4 @@
 # Normalize line endings: the project targets macOS/Linux as well as Windows.
 * text=auto eol=lf
 *.json text eol=lf
+*.agcap binary

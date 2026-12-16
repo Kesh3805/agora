@@ -9,6 +9,7 @@
 
 #include "agora/core/checked.hpp"
 #include "agora/core/rng.hpp"
+#include "agora/feed/capture.hpp"
 #include "../framework/test.hpp"
 #include "../support/feed_run.hpp"
 
@@ -164,6 +165,34 @@ TEST_CASE("mold: the writer fills a packet exactly and no further") {
     threw = true;
   }
   CHECK(threw);
+}
+
+TEST_CASE("capture: packets survive a file, and every cut or foreign header is noticed") {
+  Packet file;
+  begin_capture(file);
+  std::set<std::size_t> ends{file.size()};
+  const std::vector<Packet> packets{packet_of(1, one_of_each()), {}, {1, 2, 3}};
+  for (const Packet& p : packets) {
+    append_packet(p, file);
+    ends.insert(file.size());
+  }
+  for (std::size_t n = 0; n <= file.size(); ++n) {
+    CaptureReader r(std::span<const std::uint8_t>(file).first(n));
+    const CaptureStatus opened = r.open();
+    CHECK(opened == (n < kCaptureHeaderBytes ? CaptureStatus::CutOff : CaptureStatus::Ok));
+    if (opened != CaptureStatus::Ok) continue;
+    std::span<const std::uint8_t> p;
+    std::size_t i = 0;
+    CaptureStatus s{};
+    for (; (s = r.next(p)) == CaptureStatus::Ok; ++i)
+      CHECK(std::equal(p.begin(), p.end(), packets[i].begin(), packets[i].end()));
+    CHECK(s == (ends.contains(n) ? CaptureStatus::End : CaptureStatus::CutOff));
+  }
+  for (std::size_t i = 0; i < kCaptureHeaderBytes; ++i) {
+    Packet bad = file;
+    bad[i] ^= 1;
+    CHECK(CaptureReader(bad).open() == CaptureStatus::BadHeader);
+  }
 }
 
 // ---- messages --------------------------------------------------------------

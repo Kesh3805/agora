@@ -19,6 +19,17 @@ agora_test(agora_replay_tests replay/test_journal_format.cpp replay/test_recover
 
 agora_test(agora_feed_tests feed/test_feed.cpp)
 
+# The committed datasets match their manifests, and generate to the same bytes
+# on every platform.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME agora_dataset_fixtures COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/scripts/dataset.py verify
+    ${CMAKE_SOURCE_DIR}/fixtures/synthetic/w1-small ${CMAKE_SOURCE_DIR}/fixtures/synthetic/w4-small
+    --tool $<TARGET_FILE:agora_feed_tool>)
+else()
+  message(WARNING "Python 3 not found: the dataset fixtures are not checked.")
+endif()
+
 # Own main(): it starts itself again as the child process that gets killed.
 add_executable(agora_kill_tests replay/test_kill.cpp)
 target_include_directories(agora_kill_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

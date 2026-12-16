@@ -3,3 +3,6 @@ target_link_libraries(agora_trace PRIVATE agora_reference agora_venue agora_core
 
 add_executable(agora_journal_trace agora_journal_trace.cpp)
 target_link_libraries(agora_journal_trace PRIVATE agora_reference agora_replay agora_venue agora_core agora_warnings)
+
+add_executable(agora_feed_tool agora_feed_tool.cpp)
+target_link_libraries(agora_feed_tool PRIVATE agora_feed agora_reference agora_venue agora_core agora_warnings)
