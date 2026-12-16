@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_DIRS = ["core", "reference", "venue", "book", "replay", "benchmarks", "tests", "tools", "scripts", "CMakeLists.txt", "CMakePresets.json"]
+SOURCE_DIRS = ["core", "reference", "venue", "book", "replay", "feed", "benchmarks", "tests", "tools", "scripts", "CMakeLists.txt", "CMakePresets.json"]
 
 
 def source_tree_hash() -> str:
